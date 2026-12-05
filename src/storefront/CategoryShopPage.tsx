@@ -1,19 +1,25 @@
 import { useEffect, useState } from 'react'
-import { Home, Minus, Plus, ShoppingBasket, X } from 'lucide-react'
+import { Home, Minus, Plus, X, RotateCcw, ShoppingCart } from 'lucide-react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   DEFAULT_SHOP_CATEGORIES,
   FALLBACK_PRODUCT_IMAGE,
   formatKsh,
+  getProductPricing,
   getShopCategories,
+  CART_STORAGE_KEY,
+  readCartItems,
+  writeCartItems,
   categorySlugFor,
-  fetchApiJson,
+  publicApi,
   localImage,
   StorefrontImage,
   type CartItem,
   type HomepageCategory,
   type Product,
+  normalizeCategoryName,
 } from './shared'
+import { Button, Input, Select, Badge, LoadingState, EmptyState, Modal, ConfirmDialog, ProductCatalogSection } from '../components/SharedComponents'
 
 export default function CategoryShopPage() {
   const { categorySlug, servingSlug } = useParams()
@@ -26,58 +32,88 @@ export default function CategoryShopPage() {
   )
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [retryCount, setRetryCount] = useState(0)
   const [cart, setCart] = useState<CartItem[]>(() => {
-    try {
-      return JSON.parse(localStorage.getItem('pazuri-cart-v1') || '[]') as CartItem[]
-    } catch (loadError) {
-      console.error('Unable to read the saved basket.', loadError)
-      return []
-    }
+    return readCartItems()
   })
   const [basketOpen, setBasketOpen] = useState(false)
   const [recentlyAddedId, setRecentlyAddedId] = useState<number | null>(null)
   const [pendingServingSlug, setPendingServingSlug] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [showOutOfStock, setShowOutOfStock] = useState(false)
+  const [deleteConfirm, setDeleteConfirm] = useState<{ id: number; name: string } | null>(null)
+  const [filterOpen, setFilterOpen] = useState(false)
+  const [productPage, setProductPage] = useState(1)
+  const [hasMoreProducts, setHasMoreProducts] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+
+  const handleRetry = () => {
+    setRetryCount((c) => c + 1)
+    setError('')
+  }
+
+  const loadProducts = async (page: number, append = false) => {
+    setLoadingMore(true)
+    setError('')
+    try {
+      const [productPayload, categoryPayload] = await Promise.all([
+        publicApi.products.list({ per_page: 50, page }),
+        publicApi.categories.list(),
+      ])
+      if (!active) return
+
+      const serverProducts = Array.isArray(productPayload.products) ? productPayload.products : []
+      const categoryList = Array.isArray(categoryPayload.categories) ? categoryPayload.categories : []
+      const shopCategories = getShopCategories(categoryList, true)
+      const category = shopCategories.find((item) => categorySlugFor(item.name) === categorySlug)
+      const resolvedName = category?.name || (categorySlug ? categorySlug.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ') : 'Shop')
+
+      if (append) {
+        setProducts((prev) => [...prev, ...serverProducts])
+      } else {
+        setProducts(serverProducts)
+      }
+      setCategories(shopCategories)
+      setCategoryName(resolvedName)
+      setHasMoreProducts(serverProducts.length >= 50)
+      setProductPage(page)
+    } catch (loadError) {
+      console.error('Unable to load category products.', loadError)
+      setError(loadError instanceof Error ? loadError.message : 'Unable to load this category.')
+      if (!append) setProducts([])
+    } finally {
+      setLoading(false)
+      setLoadingMore(false)
+    }
+  }
+
+  const handleLoadMore = () => {
+    loadProducts(productPage + 1, true)
+  }
 
   useEffect(() => {
     let active = true
     const load = async () => {
-      setLoading(true)
-      setError('')
-      try {
-        const [productPayload, categoryPayload] = await Promise.all([
-          fetchApiJson<{ products?: Product[] }>('products'),
-          fetchApiJson<{ categories?: HomepageCategory[] }>('categories'),
-        ])
-        if (!active) return
-
-        const serverProducts = Array.isArray(productPayload.products) ? productPayload.products : []
-        const categoryList = Array.isArray(categoryPayload.categories) ? categoryPayload.categories : []
-        const shopCategories = getShopCategories(categoryList, true)
-        const category = shopCategories.find((item) => categorySlugFor(item.name) === categorySlug)
-        const resolvedName = category?.name || (categorySlug ? categorySlug.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ') : 'Shop')
-
-        setCategoryName(resolvedName)
-        setProducts(serverProducts)
-        setCategories(shopCategories)
-      } catch (loadError) {
-        if (!active) return
-        console.error('Unable to load category products.', loadError)
-        setError(loadError instanceof Error ? loadError.message : 'Unable to load this category.')
-        setProducts([])
-      } finally {
-        if (active) setLoading(false)
-      }
+      await loadProducts(1, false)
     }
 
     void load()
     return () => {
       active = false
     }
-  }, [categorySlug])
+  }, [categorySlug, retryCount])
 
   useEffect(() => {
-    localStorage.setItem('pazuri-cart-v1', JSON.stringify(cart))
+    writeCartItems(cart)
   }, [cart])
+
+  useEffect(() => {
+    const syncCart = (event: StorageEvent) => {
+      if (event.key === CART_STORAGE_KEY) setCart(readCartItems())
+    }
+    window.addEventListener('storage', syncCart)
+    return () => window.removeEventListener('storage', syncCart)
+  }, [])
 
   const addToCart = (product: Product) => {
     const stock = Number(product.stock_quantity ?? 0)
@@ -89,13 +125,13 @@ export default function CategoryShopPage() {
       const existing = current.find((item) => item.id === product.id)
       return existing
         ? current.map((item) => item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item)
-        : [...current, { ...product, quantity: 1, price: Number(product.price ?? product.selling_price ?? 0), image: localImage(product.image_url || product.image) }]
+        : [...current, { ...product, quantity: 1, price: getProductPricing(product).price, image: localImage(product.image_url || product.image) }]
     })
     setRecentlyAddedId(product.id)
     window.setTimeout(() => setRecentlyAddedId((current) => current === product.id ? null : current), 1400)
   }
 
-  const cartTotal = cart.reduce((total, item) => total + Number(item.price ?? item.selling_price ?? 0) * item.quantity, 0)
+  const cartTotal = cart.reduce((total, item) => total + getProductPricing(item).price * item.quantity, 0)
   const cartItemCount = cart.reduce((total, item) => total + item.quantity, 0)
 
   const updateQuantity = (productId: number, delta: number) => {
@@ -117,43 +153,92 @@ export default function CategoryShopPage() {
     { name: '6–7 People', slug: '6-7-people', description: 'Shareable platters for larger groups.', image: '/images/products/kitchen-meal.jpg' },
   ]
   const selectedServing = servingSizes.find((size) => size.slug === servingSlug)
-  const isKitchen = categoryName.toLowerCase() === 'kitchen'
-  const categoryProducts = products.filter((product) => {
-    if (product.category.toLowerCase() !== categoryName.toLowerCase()) return false
+  const normalizedCategoryName = normalizeCategoryName(categoryName)
+  const isKitchen = normalizedCategoryName.toLowerCase() === 'kitchen'
+
+  // Get all unique categories from products for the filter tabs
+  const allCategories = ['All Products', ...Array.from(new Set(products.map(p => normalizeCategoryName(p.category))))]
+
+  // Apply filters
+  const filteredProducts = products.filter((product) => {
+    if (normalizeCategoryName(product.category).toLowerCase() !== normalizedCategoryName.toLowerCase()) return false
     if (!isKitchen || !selectedServing) return true
     if (product.serving_sizes === undefined) return true
     return product.serving_sizes.includes(selectedServing.name)
+  }).filter((product) => {
+    if (searchQuery) {
+      const query = searchQuery.toLowerCase()
+      return product.name.toLowerCase().includes(query) || product.description.toLowerCase().includes(query)
+    }
+    return true
+  }).filter((product) => {
+    if (!showOutOfStock && (product.is_available === false || Number(product.stock_quantity ?? 0) <= 0)) return false
+    return true
   })
+
+  const openCart = () => {
+    if (window.location.pathname === '/') {
+      window.dispatchEvent(new Event('pazuri:open-cart'))
+    } else {
+      navigate('/', { state: { openCart: true } })
+    }
+  }
 
   return (
     <div className="category-shop-page">
-      <header className="topbar detail-topbar">
+      <header className="detail-topbar">
         <button type="button" className="category-home-button" onClick={() => navigate('/')} aria-label="Pazuri Fish home">
           <Home size={21} aria-hidden="true" />
         </button>
-        <button type="button" className="basket-button" aria-label={`Open shopping basket with ${cartItemCount} items`} onClick={() => setBasketOpen(true)}>
-          <ShoppingBasket size={20} />
-          {cartItemCount > 0 ? <span className="cart-count">{cartItemCount}</span> : null}
+        <button
+          type="button"
+          className="basket-button"
+          onClick={openCart}
+          aria-label={`Open shopping basket with ${cartItemCount} items`}
+        >
+          <ShoppingCart className="cart-icon" size={22} strokeWidth={2} aria-hidden="true" />
+          {cartItemCount > 0 && <span className="cart-count">{cartItemCount}</span>}
         </button>
       </header>
 
       <main className="category-shop-main">
-        <nav className="shop-category-nav" aria-label="Product categories">
+        {/* Category Navigation Tabs - Desktop */}
+        <nav className="shop-category-nav desktop-only" aria-label="Product categories">
           {categories.map((category) => (
-            <button key={category.name} type="button" className={category.name === categoryName ? 'active' : ''} onClick={() => navigate(`/shop/${categorySlugFor(category.name)}`)}>
+            <button
+              key={category.name}
+              type="button"
+              className={category.name === categoryName ? 'active' : ''}
+              onClick={() => navigate(`/shop/${categorySlugFor(category.name)}`)}
+            >
               {category.name}
             </button>
           ))}
         </nav>
         <div className="category-shop-heading">
-          <h1>{categoryName}</h1>
-          {isKitchen && selectedServing ? (
-            <button type="button" className="serving-change-button" onClick={() => navigate(`/shop/${categorySlugFor(categoryName)}`)}>Change serving size</button>
-          ) : null}
+          <div>
+            <h1>{categoryName}</h1>
+            {isKitchen && selectedServing && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="serving-change-button"
+                onClick={() => navigate(`/shop/${categorySlugFor(categoryName)}`)}
+              >
+                Change serving size
+              </Button>
+            )}
+          </div>
         </div>
 
-        {loading ? <div className="empty-state" role="status"><p>Loading products…</p></div> : error ? (
-          <div className="empty-state" role="alert"><p>{error}</p></div>
+        {loading ? (
+          <LoadingState message="Loading products…" />
+        ) : error ? (
+          <EmptyState
+            title="Unable to load products"
+            message={error}
+            action={{ label: 'Retry', onClick: handleRetry }}
+          />
         ) : isKitchen && !selectedServing ? (
           <section className="serving-selection" aria-labelledby="serving-selection-heading">
             <p className="section-kicker">Kitchen menu</p>
@@ -167,47 +252,58 @@ export default function CategoryShopPage() {
                   aria-pressed={pendingServingSlug === size.slug}
                   onClick={() => setPendingServingSlug(size.slug)}
                 >
-                  <span className="serving-size-copy">
+                  <img src={size.image} alt="" className="serving-size-image" loading="lazy" />
+                  <div className="serving-size-copy">
                     <strong>{size.name}</strong>
                     <small>{size.description}</small>
-                  </span>
+                  </div>
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              className="primary-button serving-next-button"
+            <Button
+              variant="primary"
+              className="serving-next-button"
               disabled={!pendingServingSlug}
               onClick={() => pendingServingSlug && navigate(`/shop/kitchen/${pendingServingSlug}`)}
             >
               Next
-            </button>
+            </Button>
           </section>
-        ) : categoryProducts.length === 0 ? (
-          <div className="empty-state">
-            <p>{isKitchen && selectedServing ? `No kitchen menu items are available for ${selectedServing.name} right now.` : `No products are available in ${categoryName} right now.`}</p>
-            {isKitchen && selectedServing ? <button type="button" className="brand-action-button" onClick={() => navigate(`/shop/${categorySlugFor(categoryName)}`)}>Change Serving Size</button> : null}
-            <button type="button" className="brand-action-button" onClick={() => navigate('/')}>Browse All Products</button>
-          </div>
+        ) : filteredProducts.length === 0 ? (
+          <EmptyState
+            title="No products found"
+            message={isKitchen && selectedServing
+              ? `No kitchen menu items are available for ${selectedServing.name} right now.`
+              : searchQuery
+                ? `No products match "${searchQuery}" in ${categoryName}.`
+                : `No products are available in ${categoryName} right now.`}
+            action={isKitchen && selectedServing
+              ? { label: 'Change Serving Size', onClick: () => navigate(`/shop/${categorySlugFor(categoryName)}`) }
+              : { label: 'Browse All Products', onClick: () => navigate('/') }}
+          />
         ) : (
-          <div className="featured-grid category-product-grid">
-            {categoryProducts.map((product) => (
-              <article key={product.id} className="freshco-product-card">
-                <button type="button" className="product-image-button" onClick={() => navigate(`/products/${product.id}`)}>
-                  <StorefrontImage source={product.image_url || product.image} alt={product.name} fallback={FALLBACK_PRODUCT_IMAGE} sizes="(max-width: 760px) 84vw, (max-width: 980px) 45vw, 25vw" />
-                </button>
-                <div className="freshco-product-info">
-                  <h3>{product.name}</h3>
-                  <div className="price-row"><strong>{formatKsh(Number(product.price ?? product.selling_price ?? 0))}</strong></div>
-                  <div className="product-card-actions">
-                    <button type="button" className="add-cart-button" onClick={() => addToCart(product)} disabled={product.is_available === false || Number(product.stock_quantity ?? 0) <= 0}>
-                      {recentlyAddedId === product.id ? 'Added to Basket' : 'Add to Cart'} <ShoppingBasket size={15} />
-                    </button>
-                  </div>
-                </div>
-              </article>
-            ))}
-          </div>
+          <>
+            <ProductCatalogSection
+              categories={allCategories}
+              products={filteredProducts}
+              onAddToCart={addToCart}
+              onViewDetails={(product) => navigate(`/products/${product.id}`)}
+              showSort={true}
+              loading={loading}
+            />
+            {hasMoreProducts && !loadingMore && (
+              <div style={{ textAlign: 'center', marginTop: 'var(--space-8)' }}>
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  onClick={handleLoadMore}
+                  loading={loadingMore}
+                >
+                  {loadingMore ? 'Loading...' : 'Load More Products'}
+                </Button>
+              </div>
+            )}
+          </>
         )}
       </main>
 
@@ -217,7 +313,13 @@ export default function CategoryShopPage() {
           <h3>Your basket</h3>
           <button type="button" aria-label="Close basket" onClick={() => setBasketOpen(false)}><X size={18} /></button>
         </div>
-        {cart.length === 0 ? <div className="basket-empty"><p>Your basket is empty.</p><button type="button" className="brand-action-button" onClick={() => setBasketOpen(false)}>Continue Shopping</button></div> : (
+        {cart.length === 0 ? (
+          <EmptyState
+            title="Your basket is empty"
+            message="Add some fresh fish to get started"
+            action={{ label: 'Continue Shopping', onClick: () => setBasketOpen(false) }}
+          />
+        ) : (
           <>
             <div className="basket-items">
               {cart.map((item) => (
@@ -225,7 +327,7 @@ export default function CategoryShopPage() {
                   <StorefrontImage className="basket-item-image" source={item.image_url || item.image} alt="" sizes="58px" loading="eager" />
                   <div className="basket-item-copy">
                     <h4>{item.name}</h4>
-                    <p>{formatKsh(Number(item.price ?? item.selling_price ?? 0))} each</p>
+                    <p>{formatKsh(getProductPricing(item).price)} each</p>
                     {item.demo_only ? <span className="demo-cart-label">Demo item · not orderable</span> : null}
                   </div>
                   <div className="basket-controls">
@@ -239,12 +341,24 @@ export default function CategoryShopPage() {
                 </div>
               ))}
             </div>
-            <div className="basket-summary"><div><span>Subtotal</span><strong>{formatKsh(cartTotal)}</strong></div></div>
-            <button type="button" className="checkout-button" onClick={() => navigate('/#checkout')}>Checkout</button>
-            <button type="button" className="continue-shopping" onClick={() => setBasketOpen(false)}>Continue Shopping</button>
+            <div className="basket-summary">
+              <div><span>Subtotal</span><strong>{formatKsh(cartTotal)}</strong></div>
+            </div>
+            <Button variant="primary" size="lg" fullWidth onClick={() => { setBasketOpen(false); navigate('/#checkout'); }}>Checkout</Button>
+            <Button variant="secondary" size="lg" fullWidth onClick={() => setBasketOpen(false)}>Continue Shopping</Button>
           </>
         )}
       </aside>
+
+      <ConfirmDialog
+        isOpen={!!deleteConfirm}
+        onClose={() => setDeleteConfirm(null)}
+        onConfirm={() => {}}
+        title="Remove Item"
+        message={`Are you sure you want to remove ${deleteConfirm?.name} from your basket?`}
+        confirmText="Remove"
+        variant="danger"
+      />
     </div>
   )
 }
