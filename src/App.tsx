@@ -6,6 +6,7 @@ import {
   Home,
   MapPin,
   Phone,
+  MessageCircle,
   Minus,
   PackageCheck,
   Plus,
@@ -37,6 +38,7 @@ import {
   DollarSign,
   Award,
   CreditCard,
+  Smartphone,
   Clock,
   AlertCircle,
   CheckCircle,
@@ -59,10 +61,25 @@ import {
   CircleDot,
   ListChecks,
   Newspaper,
+  TrendingUp,
+  TrendingDown,
+  DollarSign as DollarSignIcon,
+  UserCheck,
+  UserRound,
+  Box,
+  FileText,
+  Bell,
+  Layers,
+  SlidersHorizontal,
+  Activity,
+  Shield,
+  ClipboardList,
+  Printer,
 } from 'lucide-react'
 import { FaFacebookF, FaInstagram, FaTiktok } from 'react-icons/fa6'
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom'
 import './App.css'
+import './admin-dashboard-new.css'
 import PazuriBrand from './components/PazuriBrand/PazuriBrand.jsx'
 import {
   Button,
@@ -82,7 +99,6 @@ import {
   Table,
   PaymentSuccessAnimation,
   CheckoutPrintingAnimation,
-  ProductCatalogSection,
   FloatingMobileNav,
 } from './components/SharedComponents'
 import {
@@ -90,6 +106,8 @@ import {
   categorySlugFor,
   clearApiCache,
   DEFAULT_SHOP_CATEGORIES,
+  APPROVED_PRODUCT_CATEGORIES,
+  KITCHEN_SERVING_SIZE_OPTIONS,
   FALLBACK_PRODUCT_IMAGE,
   formatKsh,
   formatInteger,
@@ -106,9 +124,12 @@ import {
   authApi,
   adminApi,
   customerApi,
+  walletApi,
   loyaltyApi,
   type CartItem,
-  type Category,
+  type DeliveryDestination,
+  type DeliveryZone,
+  type Deal,
   type HeroContent,
   type HomepageCategory,
   type LoyaltyAccount,
@@ -117,98 +138,150 @@ import {
   type LoyaltyTransaction,
   type Offer,
   type Product,
+  type BusinessHoursStatus,
   normalizeCategoryName,
 } from './storefront/shared'
+import { ApiError, type AdminOverviewReport } from './lib/api'
+import { PrivacyConsent } from './components/PrivacyConsent'
+import AdminNotificationSettings from './components/AdminNotificationSettings'
+import { PRIVACY_CONSENT_EVENT } from './lib/privacy-consent'
 import { formatKenyanPhone, normalizeKenyanPhone, toKenyanNationalInput } from './lib/phone'
+import { getLegalSessionId } from './lib/legal-session'
+import { chunkProductIds } from './lib/product-delete-batches'
 
 const LazyCategoryShopPage = lazy(() => import('./storefront/CategoryShopPage'))
 const LazyLoyaltyPage = lazy(() => import('./storefront/LoyaltyPage'))
 
-const HERO_SLIDES: Array<{
+// Uploads an administrator-selected image file to Cloudinary via the backend
+// and returns the secure image URL. Usable from any dashboard section.
+async function uploadAdminImage(file: File): Promise<string> {
+  const token = localStorage.getItem('pazuri-admin-token')
+  if (!token) throw new Error('Administrator session is missing.')
+  const formData = new FormData()
+  formData.append('file', file)
+  const response = await fetch(apiUrl('admin/uploads'), {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: formData,
+  })
+  const payload = await response.json()
+  if (!response.ok) throw new Error(payload.error || 'Upload failed')
+  return payload.image_url || payload.url
+}
+
+type HeroSlide = {
   image_url: string;
   intro: string;
   heading: string;
   description: string;
-}> = [
-  {
-    image_url: '/images/products/fresh-fish.jpg',
-    intro: 'Sourced from Lake Victoria',
-    heading: 'Fresh delivery every day',
-    description: 'Order your fresh fish online and enjoy convenient delivery straight to your doorstep.',
-  },
-  {
-    image_url: '/images/categories/combos/family-feast.jpg',
-    intro: 'Sourced from Lake Victoria',
-    heading: 'Fresh delivery every day',
-    description: 'Order your fresh fish online and enjoy convenient delivery straight to your doorstep.',
-  },
-  {
-    image_url: '/images/categories/kitchen/grilled-tilapia.jpg',
-    intro: 'Sourced from Lake Victoria',
-    heading: 'Fresh delivery every day',
-    description: 'Order your fresh fish online and enjoy convenient delivery straight to your doorstep.',
-  },
-  {
-    image_url: '/images/categories/drinks/tropical-cooler.jpg',
-    intro: 'Sourced from Lake Victoria',
-    heading: 'Fresh delivery every day',
-    description: 'Order your fresh fish online and enjoy convenient delivery straight to your doorstep.',
-  },
-  {
-    image_url: '/images/products/fish-cuts.jpg',
-    intro: 'Sourced from Lake Victoria',
-    heading: 'Fresh delivery every day',
-    description: 'Order your fresh fish online and enjoy convenient delivery straight to your doorstep.',
-  },
-  {
-    image_url: '/images/products/fish-and-chips.jpg',
-    intro: 'Sourced from Lake Victoria',
-    heading: 'Fresh delivery every day',
-    description: 'Order your fresh fish online and enjoy convenient delivery straight to your doorstep.',
-  },
-];
+  cta_label: string;
+  cta_url: string;
+};
+
+type AdminHeroSlide = HeroContent & {
+  id: number;
+  sort_order?: number;
+  is_published?: boolean;
+  image_name?: string;
+  text_alignment?: string;
+  alt_text?: string;
+}
 
 const defaultHero = {
   intro: 'Sourced from Lake Victoria',
   heading: 'Fresh delivery every day',
   description: 'Order your fresh fish online and enjoy convenient delivery straight to your doorstep.',
   image_url: '/images/products/fresh-fish.jpg',
+  cta_label: 'Shop Now',
+  cta_url: '/shop',
 };
+
+const businessWeekdays = [
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+  'Sunday',
+]
+
+const defaultBusinessSchedule: BusinessHoursStatus['schedule'] = {
+  monday: { open: '09:00', close: '21:00' },
+  tuesday: { open: '09:00', close: '21:00' },
+  wednesday: { open: '09:00', close: '21:00' },
+  thursday: { open: '09:00', close: '21:00' },
+  friday: { open: '09:00', close: '21:00' },
+  saturday: { open: '09:00', close: '21:00' },
+  sunday: { open: '10:00', close: '20:00' },
+}
+
+function formatBusinessTime(value: string) {
+  const [hours, minutes] = value.split(':').map(Number)
+  const period = hours >= 12 ? 'PM' : 'AM'
+  return `${hours % 12 || 12}:${String(minutes).padStart(2, '0')} ${period}`
+}
+
+function openingHoursLines(schedule: BusinessHoursStatus['schedule']) {
+  const groups: Array<{ start: number; end: number; open: string; close: string }> = []
+  businessWeekdays.forEach((_, index) => {
+    const day = businessWeekdays[index].toLowerCase()
+    const hours = schedule[day]
+    if (!hours) return
+    const previous = groups[groups.length - 1]
+    if (previous && previous.end === index - 1 && previous.open === hours.open && previous.close === hours.close) {
+      previous.end = index
+    } else {
+      groups.push({ start: index, end: index, open: hours.open, close: hours.close })
+    }
+  })
+  return groups.map((group) => {
+    const dayLabel = group.start === group.end
+      ? businessWeekdays[group.start]
+      : `${businessWeekdays[group.start]} – ${businessWeekdays[group.end]}`
+    return `${dayLabel}: ${formatBusinessTime(group.open)} – ${formatBusinessTime(group.close)}`
+  })
+}
+
+function formatNextBusinessOpening(value: string) {
+  return new Intl.DateTimeFormat('en-KE', {
+    weekday: 'long',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZone: 'Africa/Nairobi',
+  }).format(new Date(value))
+}
 
 function StorefrontPage() {
   const navigate = useNavigate()
   const location = useLocation()
   const { pathname, hash } = location
-  const [selectedCategory, setSelectedCategory] = useState<Category>('All Products')
-  const [showAllProducts, setShowAllProducts] = useState(false)
   const [query, setQuery] = useState('')
   const [basketOpen, setBasketOpen] = useState(false)
   const [heroIndex, setHeroIndex] = useState(0)
   const [offers, setOffers] = useState<Offer[]>([])
-  const [deals, setDeals] = useState<any[]>([])
+  const [offersLoading, setOffersLoading] = useState(true)
+  const [offersError, setOffersError] = useState(false)
+  const [offersRetryCount, setOffersRetryCount] = useState(0)
+  const [deals, setDeals] = useState<Deal[]>([])
   const [products, setProducts] = useState<Product[]>([])
-  const [productsLoading, setProductsLoading] = useState(true)
-  const [productsError, setProductsError] = useState(false)
-  const [heroSlides, setHeroSlides] = useState<typeof HERO_SLIDES>(HERO_SLIDES)
+  const [heroSlides, setHeroSlides] = useState<HeroSlide[]>([])
   const [heroSwipeStart, setHeroSwipeStart] = useState<number | null>(null)
   const [homepageCategories, setHomepageCategories] = useState<HomepageCategory[]>(DEFAULT_SHOP_CATEGORIES)
   const [businessPhone, setBusinessPhone] = useState('+254792198117')
+  const [businessHoursStatus, setBusinessHoursStatus] = useState<BusinessHoursStatus | null>(null)
+  const [businessHoursLoadError, setBusinessHoursLoadError] = useState('')
   const [cart, setCart] = useState<CartItem[]>(() => {
     return readCartItems()
   })
   const [checkoutOpen, setCheckoutOpen] = useState(false)
-  const [checkoutForm, setCheckoutForm] = useState({ full_name: '', phone: '', location: '', instructions: '' })
+  const [checkoutForm, setCheckoutForm] = useState({
+    name: '',
+    phone: '',
+    instructions: '',
+  })
   const [checkoutSubmitting, setCheckoutSubmitting] = useState(false)
   const [checkoutError, setCheckoutError] = useState('')
-  const [checkoutLoyalty, setCheckoutLoyalty] = useState<{
-    account: LoyaltyAccount
-    customerPhone: string
-    settings: LoyaltySettings
-  } | null>(null)
-  const [checkoutLoyaltyToken, setCheckoutLoyaltyToken] = useState('')
-  const [checkoutLoyaltyLoading, setCheckoutLoyaltyLoading] = useState(false)
-  const [checkoutLoyaltyError, setCheckoutLoyaltyError] = useState('')
-  const [pointsToRedeem, setPointsToRedeem] = useState('')
   const [paymentSuccess, setPaymentSuccess] = useState<{
     show: boolean
     status?: 'pending' | 'success' | 'error'
@@ -217,8 +290,9 @@ function StorefrontPage() {
     items?: Array<{ name: string; quantity: number; price: number }>
     total?: number
     discount?: number
-    paymentStatus?: string
-    paymentMethod?: string
+    orderStatus?: string
+    resultMessage?: string
+    retryable?: boolean
     deliveryFee?: number
     subtotal?: number
     createdAt?: string
@@ -226,15 +300,8 @@ function StorefrontPage() {
     customerPhone?: string
   }>({ show: false })
   const [recentlyAddedId, setRecentlyAddedId] = useState<number | null>(null)
-  const featuredProductsRef = useRef<HTMLDivElement>(null)
+  const [cartAnimationKey, setCartAnimationKey] = useState(0)
   const checkoutIdempotencyRef = useRef('')
-  const [productsRetryCount, setProductsRetryCount] = useState(0)
-
-  const handleProductsRetry = () => {
-    clearApiCache()
-    setProductsError(false)
-    setProductsRetryCount((c) => c + 1)
-  }
 
   const [menuOpen, setMenuOpen] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -245,11 +312,20 @@ function StorefrontPage() {
         setMenuOpen(false)
       }
     }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && menuOpen) {
+        setMenuOpen(false)
+      }
+    }
     document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [])
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [menuOpen])
 
-  const hero = heroSlides[heroIndex] ?? defaultHero
+  const hero = heroSlides[heroIndex]
 
   // Target ~6 seconds per slide for slower, premium feel
   const HERO_INTERVAL = 6000
@@ -257,6 +333,28 @@ function StorefrontPage() {
   useEffect(() => {
     writeCartItems(cart)
   }, [cart])
+
+  useEffect(() => {
+    let active = true
+    const loadStatus = async () => {
+      try {
+        const response = await publicApi.businessHours.status()
+        if (!active) return
+        setBusinessHoursStatus(response.business_hours)
+        setBusinessHoursLoadError('')
+      } catch (error) {
+        if (!active) return
+        setBusinessHoursStatus(null)
+        setBusinessHoursLoadError(error instanceof Error ? error.message : 'Unable to verify shop hours.')
+      }
+    }
+    void loadStatus()
+    const interval = window.setInterval(() => void loadStatus(), 60_000)
+    return () => {
+      active = false
+      window.clearInterval(interval)
+    }
+  }, [])
 
   useEffect(() => {
     const syncCart = (event: StorageEvent) => {
@@ -300,8 +398,11 @@ function StorefrontPage() {
   }, [heroSlides.length, HERO_INTERVAL])
 
   useEffect(() => {
-    if (window.location.hash === '#basket' || window.location.hash === '#checkout') setBasketOpen(true)
-    if (window.location.hash === '#checkout') setCheckoutOpen(true)
+    if (window.location.hash === '#basket') setBasketOpen(true)
+    if (window.location.hash === '#checkout') {
+      setBasketOpen(false)
+      setCheckoutOpen(true)
+    }
   }, [])
 
   useEffect(() => {
@@ -313,67 +414,24 @@ function StorefrontPage() {
   }, [hash])
 
   useEffect(() => {
-    if (!checkoutOpen) return
-    let active = true
-    const token = localStorage.getItem('pazuri-loyalty-token') || ''
-    setCheckoutLoyaltyToken(token)
-    setCheckoutLoyalty(null)
-    setCheckoutLoyaltyError('')
-    setPointsToRedeem('')
-    if (!token) {
-      setCheckoutLoyaltyLoading(false)
-      return
-    }
-
-    setCheckoutLoyaltyLoading(true)
-    Promise.all([customerApi.me(token), loyaltyApi.settings.get()])
-      .then(([customerResponse, settingsResponse]) => {
-        if (!active) return
-        if (!customerResponse.loyalty) {
-          setCheckoutLoyaltyError('No active rewards account is linked to this sign-in.')
-          return
-        }
-        setCheckoutLoyalty({
-          account: customerResponse.loyalty,
-          customerPhone: customerResponse.customer.phone,
-          settings: settingsResponse.settings,
-        })
-      })
-      .catch((error: unknown) => {
-        if (active) setCheckoutLoyaltyError(error instanceof Error ? error.message : 'Unable to load your rewards balance.')
-      })
-      .finally(() => {
-        if (active) setCheckoutLoyaltyLoading(false)
-      })
-
-    return () => { active = false }
-  }, [checkoutOpen])
-
-  useEffect(() => {
     const loadContent = async () => {
-      setProductsLoading(true)
       const results = await Promise.allSettled([
         publicApi.products.list({ per_page: 20 }),
         publicApi.hero.get(),
-        publicApi.offers.list(),
         publicApi.categories.homepage(),
         publicApi.deals.list(),
         publicApi.settings.get(),
       ])
-      const [productsResult, heroResult, offersResult, categoriesResult, dealsResult, settingsResult] = results
+      const [productsResult, heroResult, categoriesResult, dealsResult, settingsResult] = results
       if (productsResult.status === 'fulfilled') {
         if (Array.isArray(productsResult.value.products)) {
           setProducts(productsResult.value.products)
-          setProductsError(false)
         } else {
           console.error('Product API returned an unexpected response shape.')
-          setProductsError(true)
         }
       } else {
         console.error('Unable to load storefront products.', productsResult.reason)
-        setProductsError(true)
       }
-      setProductsLoading(false)
 
       if (heroResult.status === 'fulfilled') {
         const slides = Array.isArray(heroResult.value.slides)
@@ -388,24 +446,16 @@ function StorefrontPage() {
             intro: slide.subtitle || 'Sourced from Lake Victoria',
             heading: slide.title || 'Fresh delivery every day',
             description: slide.description || 'Order your fresh fish online and enjoy convenient delivery straight to your doorstep.',
+            cta_label: slide.cta_label || 'Shop Now',
+            cta_url: slide.cta_url || '/shop',
           }))
           setHeroSlides(mappedSlides)
         } else {
-          setHeroSlides(HERO_SLIDES)
+          setHeroSlides([])
         }
       } else {
         console.error('Unable to load homepage hero content.', heroResult.reason)
-        setHeroSlides(HERO_SLIDES)
-      }
-
-      if (offersResult.status === 'fulfilled') {
-        const activeOffers = Array.isArray(offersResult.value.offers)
-          ? offersResult.value.offers.filter((offer) => offer.id !== 0 && offer.is_published !== false)
-          : []
-        setOffers(activeOffers)
-      } else {
-        console.error('Unable to load active offers.', offersResult.reason)
-        setOffers([])
+        setHeroSlides([])
       }
 
       if (categoriesResult.status === 'fulfilled') {
@@ -431,84 +481,50 @@ function StorefrontPage() {
     }
 
     void loadContent()
-  }, [productsRetryCount])
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    setOffersLoading(true)
+    publicApi.offers.list()
+      .then(({ offers: returnedOffers }) => {
+        if (!Array.isArray(returnedOffers)) throw new Error('Offers API returned an unexpected response.')
+        if (!active) return
+        setOffers(returnedOffers.filter((offer) => offer.id !== 0 && offer.is_published !== false))
+        setOffersError(false)
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        console.error('Unable to load active offers.', error)
+        setOffers([])
+        setOffersError(true)
+      })
+      .finally(() => {
+        if (active) setOffersLoading(false)
+      })
+    return () => { active = false }
+  }, [offersRetryCount])
 
   const liveOfferCards = useMemo(() => offers.flatMap((offer) => {
     const product = products.find((item) => item.id === offer.product_id)
     const promoPrice = Number(offer.promo_price ?? 0)
     const originalPrice = Number(offer.original_price ?? 0)
-    if (!product || product.demo_only || promoPrice <= 0 || originalPrice <= promoPrice) return []
+    if (product?.demo_only) return []
+    if (product && (promoPrice <= 0 || originalPrice <= promoPrice)) return []
     return [{ ...offer, product, demo_only: false }]
   }), [offers, products])
 
   const offerCards = useMemo(() => liveOfferCards.slice(0, 4), [liveOfferCards])
-
-  const featuredProducts = useMemo(() => {
-    const featuredOrder = ['fresh whole tilapia', 'fresh nile perch', 'tilapia fillet', 'family fish combo']
-    return products
-      .filter((product) => !product.demo_only && product.is_available !== false && Number(product.stock_quantity ?? 0) > 0)
-      .sort((left, right) => {
-        const leftIndex = featuredOrder.indexOf(left.name.toLowerCase())
-        const rightIndex = featuredOrder.indexOf(right.name.toLowerCase())
-        return (leftIndex < 0 ? featuredOrder.length : leftIndex) - (rightIndex < 0 ? featuredOrder.length : rightIndex)
-      })
-      .slice(0, 4)
-  }, [products])
-
-  const visibleProducts = useMemo(() => {
-    const catalog = showAllProducts || query.trim() || selectedCategory !== 'All Products' ? products : featuredProducts
-    return catalog.filter((product) => {
-      const matchesCategory = selectedCategory === 'All Products' || normalizeCategoryName(product.category) === selectedCategory
-      const haystack = `${product.name} ${product.description} ${product.category}`.toLowerCase()
-      const matchesQuery = haystack.includes(query.toLowerCase())
-      return matchesCategory && matchesQuery
-    })
-  }, [featuredProducts, products, query, selectedCategory, showAllProducts])
-
-  useEffect(() => {
-    const cards = featuredProductsRef.current?.querySelectorAll<HTMLElement>('.featured-product-row')
-    if (!cards) return
-
-    if (typeof IntersectionObserver === 'undefined') {
-      cards.forEach((card) => card.classList.add('is-visible'))
-      return
-    }
-
-    const observer = new IntersectionObserver((entries) => {
-      entries.forEach((entry) => {
-        if (!entry.isIntersecting) return
-        entry.target.classList.add('is-visible')
-        observer.unobserve(entry.target)
-      })
-    }, { threshold: 0.12 })
-    cards.forEach((card) => observer.observe(card))
-
-    return () => observer.disconnect()
-  }, [visibleProducts])
+  const featuredOffer = offerCards[0]
+  const featuredOfferProduct = featuredOffer?.product
+  const featuredOfferDiscount = featuredOffer?.discount_value ?? 0
+  const featuredOfferOriginalPrice = featuredOffer?.original_price ?? 0
+  const featuredOfferPromoPrice = featuredOffer?.promo_price ?? 0
 
   const subtotal = useMemo(() => cart.reduce((sum, item) => sum + getProductPricing(item).price * item.quantity, 0), [cart])
   const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0)
   const hasDemoCartItems = cart.some((item) => item.demo_only)
-  const loyaltyPointValue = Number(checkoutLoyalty?.settings.point_value_kes || 0)
-  const loyaltyMinimumPoints = Number(checkoutLoyalty?.settings.min_redemption_points || 0)
-  const loyaltyMaximumPercent = Number(checkoutLoyalty?.settings.max_redemption_percent || 0)
-  const loyaltyMaximumPoints = checkoutLoyalty && loyaltyPointValue > 0
-    ? Math.min(
-      checkoutLoyalty.account.available_points,
-      Math.floor((subtotal * loyaltyMaximumPercent / 100) / loyaltyPointValue),
-    )
-    : 0
-  const parsedPointsToRedeem = pointsToRedeem ? Number(pointsToRedeem) : 0
-  const pointsToRedeemIsValid = Number.isSafeInteger(parsedPointsToRedeem)
-    && parsedPointsToRedeem >= 0
-    && (parsedPointsToRedeem === 0 || parsedPointsToRedeem >= loyaltyMinimumPoints)
-    && parsedPointsToRedeem <= loyaltyMaximumPoints
-  const loyaltyDiscount = pointsToRedeemIsValid ? parsedPointsToRedeem * loyaltyPointValue : 0
-  const checkoutPhoneMatchesLoyalty = Boolean(
-    checkoutLoyalty
-    && normalizeKenyanPhone(checkoutForm.phone)
-    && normalizeKenyanPhone(checkoutForm.phone) === normalizeKenyanPhone(checkoutLoyalty.customerPhone),
-  )
+  const payableBeforePrepaid = subtotal
 
   const addToCart = (product: Product) => {
     const stockAvailable = Number(product.stock_quantity ?? 0)
@@ -531,6 +547,7 @@ function StorefrontPage() {
       return [...current, { ...product, quantity: 1, price: getProductPricing(product).price, image: localImage(product.image_url || product.image) }]
     })
     setRecentlyAddedId(product.id)
+    setCartAnimationKey((current) => current + 1)
     window.setTimeout(() => setRecentlyAddedId((current) => current === product.id ? null : current), 1400)
   }
 
@@ -554,8 +571,28 @@ function StorefrontPage() {
 
   const handleCheckoutSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (checkoutSubmitting || !checkoutForm.full_name.trim() || !checkoutForm.phone.trim()) return
-    if (cart.length === 0) return
+    if (!businessHoursStatus) {
+      setCheckoutError(businessHoursLoadError || 'Please wait while we verify whether online ordering is available.')
+      return
+    }
+    if (!businessHoursStatus.can_order) {
+      setCheckoutError(
+        !businessHoursStatus.is_open
+          ? 'Pazuri Fish is currently closed. Please come back during our opening hours to place your order.'
+          : 'Online ordering is temporarily paused.',
+      )
+      return
+    }
+    const customerName = checkoutForm.name.trim()
+    if (checkoutSubmitting || !customerName || !checkoutForm.phone.trim()) return
+    if (customerName.length < 2 || !/\p{L}/u.test(customerName)) {
+      setCheckoutError('Enter a meaningful full name.')
+      return
+    }
+    if (cart.length === 0) {
+      setCheckoutError('Your basket is empty. Add products before placing an order.')
+      return
+    }
     if (cart.some((item) => item.demo_only)) {
       setCheckoutError('Demo items are for presentation only. Remove them before placing an order.')
       return
@@ -565,78 +602,202 @@ function StorefrontPage() {
       setCheckoutError('Enter a valid Kenyan mobile number.')
       return
     }
-    if (pointsToRedeem && !pointsToRedeemIsValid) {
-      const message = parsedPointsToRedeem > loyaltyMaximumPoints
-        ? `Enter no more than ${loyaltyMaximumPoints.toLocaleString()} points.`
-        : `Redeem at least ${loyaltyMinimumPoints.toLocaleString()} points or leave this field empty.`
-      setCheckoutError(message)
-      return
-    }
-    if (parsedPointsToRedeem > 0 && (!checkoutLoyaltyToken || !checkoutLoyalty || !checkoutPhoneMatchesLoyalty)) {
-      setCheckoutError('Sign in and use the phone number linked to your rewards account to redeem points.')
-      return
-    }
-
     setCheckoutSubmitting(true)
     setCheckoutError('')
-    setPaymentSuccess({ show: true, status: 'pending' })
+    setPaymentSuccess({ show: true, status: 'pending', retryable: false })
     if (!checkoutIdempotencyRef.current) {
       checkoutIdempotencyRef.current = typeof crypto !== 'undefined' && crypto.randomUUID
         ? crypto.randomUUID()
         : `checkout-${Date.now()}-${cart.length}`
     }
     try {
-      const payload = await publicApi.orders.create({
+      const orderPayload = await publicApi.orders.create({
         idempotency_key: checkoutIdempotencyRef.current,
+        session_id: getLegalSessionId(),
+        privacy_acknowledged: true,
         items: cart.map((item) => ({ product_id: item.id, quantity: item.quantity })),
-        delivery_area: checkoutForm.location || 'Nairobi',
+        additional_location_details: checkoutForm.instructions.trim(),
         customer: {
-          name: checkoutForm.full_name,
+          name: customerName,
           phone: normalizedPhone,
-          address: checkoutForm.location,
-          location: checkoutForm.location,
-          instructions: checkoutForm.instructions,
+          instructions: checkoutForm.instructions.trim(),
         },
-        ...(parsedPointsToRedeem > 0 ? { loyalty_points: parsedPointsToRedeem } : {}),
-      }, checkoutLoyaltyToken || undefined)
+      })
 
-      const order = payload.order
-      const orderItems = order.items.map((item) => ({
-        name: item.product_name,
-        quantity: item.quantity,
-        price: item.unit_price,
-      }))
-
-      setCart([])
-      checkoutIdempotencyRef.current = ''
-      setCheckoutOpen(false)
-      setCheckoutForm({ full_name: '', phone: '', location: '', instructions: '' })
-      setBasketOpen(false)
-      setPaymentSuccess({
-        show: true,
-        status: 'success',
+      const order = orderPayload.order
+      const orderDetails = {
         orderNumber: order.order_number,
         trackingNumber: order.tracking_number,
-        items: orderItems,
+        items: order.items.map((item) => ({
+          name: item.product_name,
+          quantity: item.quantity,
+          price: item.unit_price,
+        })),
         total: order.total,
         discount: order.discount,
-        paymentStatus: order.payment_status,
-        paymentMethod: 'To be confirmed',
         subtotal: order.subtotal,
         deliveryFee: order.delivery_fee,
         createdAt: order.created_at,
         customerName: order.customer_name,
         customerPhone: order.customer_phone,
+      }
+
+      // Initiate SumsPay collection immediately after order creation
+      const initiateUrl = apiUrl('initiate')
+      await fetch(initiateUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order_id: order.id,
+          phone: normalizedPhone,
+        }),
+        credentials: 'same-origin',
       })
+        .then(async (response) => {
+          if (!response.ok) {
+            const errorData = await response.json().catch(() => ({}))
+            throw new Error(errorData.error || 'Unable to initiate payment.')
+          }
+          return response.json()
+        })
+        .then((paymentResponse) => {
+          // Payment initiated - show waiting state and start polling
+          setPaymentSuccess({
+            show: true,
+            status: 'pending',
+            orderNumber: paymentResponse.orderNumber || orderDetails.orderNumber,
+            trackingNumber: paymentResponse.trackingNumber || orderDetails.trackingNumber,
+            items: paymentResponse.items || orderDetails.items,
+            total: paymentResponse.total || orderDetails.total,
+            discount: paymentResponse.discount || orderDetails.discount,
+            subtotal: paymentResponse.subtotal || orderDetails.subtotal,
+            deliveryFee: paymentResponse.deliveryFee || orderDetails.deliveryFee,
+            orderStatus: paymentResponse.orderStatus || orderDetails.orderStatus,
+            customerName: paymentResponse.customerName || orderDetails.customerName,
+            customerPhone: paymentResponse.customerPhone || orderDetails.customerPhone,
+            retryable: false,
+          })
+          startPaymentPolling(order.id)
+        })
+        .catch((error) => {
+          setCheckoutSubmitting(false)
+          setCheckoutError(error instanceof Error ? error.message : 'Unable to complete order.')
+          setPaymentSuccess({
+            show: true,
+            status: 'error',
+            orderNumber: orderDetails.orderNumber,
+            resultMessage: error instanceof Error ? error.message : 'Unable to complete order.',
+            retryable: true,
+          })
+        })
     } catch (error) {
-      setPaymentSuccess({ show: false })
-      setCheckoutOpen(true)
-      setBasketOpen(true)
-      setCheckoutError(error instanceof Error ? error.message : 'Unable to complete order.')
-    } finally {
       setCheckoutSubmitting(false)
+      setCheckoutError(error instanceof Error ? error.message : 'Unable to complete order.')
+      setPaymentSuccess({
+        show: true,
+        status: 'error',
+        orderNumber: orderPayload.order?.order_number,
+        resultMessage: error instanceof Error ? error.message : 'Unable to complete order.',
+        retryable: true,
+      })
     }
   }
+
+  const startPaymentPolling = (orderId: number) => {
+    const isDevelopment = import.meta.env.DEV
+    const base = isDevelopment
+      ? '/api'
+      : import.meta.env.VITE_API_BASE_URL || ''
+    const pollUrl = `${base}/payments/sumspay/orders/${orderId}/status`
+
+    const poll = setInterval(async () => {
+      try {
+        const response = await fetch(pollUrl, {
+          method: 'GET',
+          credentials: 'same-origin',
+        })
+        if (!response.ok) return
+        const data = await response.json()
+        const order = data.order || data
+
+        if (order.payment_status === 'PAID' || order.payment_status === 'confirmed') {
+          clearInterval(poll)
+          setPaymentSuccess({
+            show: true,
+            status: 'success',
+            orderNumber: order.order_number || order.tracking_number,
+            trackingNumber: order.tracking_number || order.order_number,
+            items: order.items?.map((item: any) => ({
+              name: item.product_name,
+              quantity: item.quantity,
+              price: item.unit_price,
+            })) || [],
+            total: order.total,
+            discount: order.discount,
+            subtotal: order.subtotal,
+            deliveryFee: order.delivery_fee,
+            orderStatus: order.order_status,
+            customerName: order.customer_name,
+            customerPhone: order.customer_phone,
+            paymentConfirmationTimestamp: order.updated_at,
+          })
+          setCheckoutSubmitting(false)
+        } else if (
+          order.payment_status === 'FAILED' ||
+          order.payment_status === 'EXPIRED' ||
+          order.payment_status === 'REVERSED'
+        ) {
+          clearInterval(poll)
+          setPaymentSuccess({
+            show: true,
+            status: 'error',
+            orderNumber: order.order_number,
+            resultMessage: `Payment ${order.payment_status.toLowerCase()}. ${
+              order.failure_code === 'AMOUNT_MISMATCH'
+                ? 'The payment amount did not match the order total.'
+                : ''
+            }`,
+            retryable: order.payment_status !== 'EXPIRED',
+          })
+        } else {
+// Pending - continue polling
+          setPaymentSuccess({
+            show: true,
+            status: 'pending',
+            orderNumber: order.order_number,
+            trackingNumber: order.tracking_number,
+            items: order.items?.map((item: any) => ({
+              name: item.product_name,
+              quantity: item.quantity,
+              price: item.unit_price,
+            })) || [],
+            total: order.total,
+            discount: order.discount,
+            subtotal: order.subtotal,
+            deliveryFee: order.delivery_fee,
+            orderStatus: order.order_status,
+            customerName: order.customer_name,
+            customerPhone: order.customer_phone,
+          })
+        }
+      } catch (error) {
+        // Ignore errors and continue polling
+      }
+      }, 3000)
+
+// Stop polling after 2 minutes
+      const stopPoll = setTimeout(() => {
+        clearInterval(poll)
+        setPaymentSuccess({
+          show: true,
+          status: 'pending',
+          resultMessage:
+            'Payment still processing. We will verify via webhook notification.',
+        })
+      }, 120000)
+  }
+
+
 
   return (
     <div className="site-shell" id="top">
@@ -645,12 +806,20 @@ function StorefrontPage() {
           <PazuriBrand />
         </a>
 
+        <form className="header-search" onSubmit={(event) => {
+          event.preventDefault()
+          navigate(`/shop${query.trim() ? `?search=${encodeURIComponent(query.trim())}` : ''}`)
+        }}>
+          <Search size={16} />
+          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search products" aria-label="Search products" />
+        </form>
+
         <nav className="main-nav" aria-label="Primary navigation" ref={menuRef}>
           <div className="menu-dropdown" role="menubar">
             <button
               type="button"
               className="menu-button"
-              aria-label="Open menu"
+              aria-label={menuOpen ? "Close menu" : "Open menu"}
               aria-expanded={menuOpen}
               aria-haspopup="true"
               onClick={() => setMenuOpen(!menuOpen)}
@@ -662,81 +831,128 @@ function StorefrontPage() {
               }}
             >
               <Menu size={20} strokeWidth={2} />
-              <span>MENU</span>
-              <ChevronDown size={16} className={menuOpen ? 'rotate-180' : ''} />
             </button>
             {menuOpen && (
-              <div className="menu-dropdown-panel" role="menu" onKeyDown={(event) => {
+              <div className="menu-dropdown-panel is-open" role="menu" aria-label="Storefront links" onKeyDown={(event) => {
                 if (event.key === 'Escape') setMenuOpen(false)
               }}>
-                {homepageCategories.map((category) => (
-                  <Link
-                    key={category.name}
-                    to={`/shop/${categorySlugFor(category.name)}`}
-                    className="menu-dropdown-item"
-                    role="menuitem"
-                    onClick={() => setMenuOpen(false)}
-                  >
-                    <PackageCheck size={16} />
-                    <span>{category.name}</span>
-                  </Link>
-                ))}
+                <button
+                  type="button"
+                  className="menu-close-button"
+                  onClick={() => setMenuOpen(false)}
+                  aria-label="Close navigation menu"
+                >
+                  <X size={20} strokeWidth={2} />
+                </button>
+                <Link
+                  to="/"
+                  className="menu-dropdown-item"
+                  role="menuitem"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <Home size={16} />
+                  <span>Home</span>
+                </Link>
+                <Link
+                  to="/shop/raw-fish-butchery"
+                  className="menu-dropdown-item"
+                  role="menuitem"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <Package size={16} />
+                  <span>Shop</span>
+                </Link>
+                <Link
+                  to="/loyalty"
+                  className="menu-dropdown-item"
+                  role="menuitem"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <Gift size={16} />
+                  <span>Rewards</span>
+                </Link>
+                <Link
+                  to="/blog"
+                  className="menu-dropdown-item"
+                  role="menuitem"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <Newspaper size={16} />
+                  <span>Blog</span>
+                </Link>
+                <Link
+                  to="/settings"
+                  className="menu-dropdown-item"
+                  role="menuitem"
+                  onClick={() => setMenuOpen(false)}
+                >
+                  <Settings size={16} />
+                  <span>Settings</span>
+                </Link>
               </div>
             )}
           </div>
         </nav>
 
-        <label className="header-search">
-          <Search size={16} />
-          <input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search products" aria-label="Search products" />
-        </label>
-
-        <button type="button" aria-label="Open shopping cart" className="basket-button" onClick={() => setBasketOpen(true)}>
-          <ShoppingCart className="cart-icon" size={23} strokeWidth={2} aria-hidden="true" />
-          {totalItems > 0 ? <span className="cart-count" aria-label={`${totalItems} items in basket`}>{totalItems}</span> : null}
+        <button type="button" aria-label="Open shopping cart" className="basket-button" onClick={() => setBasketOpen((open) => open ? open : true)}>
+          <ShoppingCart key={`cart-icon-${cartAnimationKey}`} className="cart-icon" size={23} strokeWidth={2} aria-hidden="true" />
+          {totalItems > 0 ? <span key={`cart-count-${cartAnimationKey}`} className="cart-count" aria-label={`${totalItems} items in basket`}>{totalItems}</span> : null}
         </button>
       </header>
 
       <main>
-        <section className="hero-section freshco-hero" onTouchStart={(event) => setHeroSwipeStart(event.touches[0]?.clientX ?? null)} onTouchEnd={(event) => {
-          if (heroSwipeStart === null) return
-          const end = event.changedTouches[0]?.clientX ?? heroSwipeStart
-          const distance = end - heroSwipeStart
-          if (Math.abs(distance) > 45) setHeroIndex((current) => distance < 0 ? (current + 1) % heroSlides.length : (current - 1 + heroSlides.length) % heroSlides.length)
-          setHeroSwipeStart(null)
-        }}>
-          <div className="hero-copy freshco-hero-copy">
-            <p className="hero-animated-line hero-line-one">
-              {hero.intro.split(' ').map((word, index) => (
-                <span key={`${word}-${index}`} style={{ animationDelay: `${index * 90}ms` }}>{word}</span>
+        {heroSlides.length > 0 ? (
+          <section className="hero-section freshco-hero" onTouchStart={(event) => setHeroSwipeStart(event.touches[0]?.clientX ?? null)} onTouchEnd={(event) => {
+            if (heroSwipeStart === null) return
+            const end = event.changedTouches[0]?.clientX ?? heroSwipeStart
+            const distance = end - heroSwipeStart
+            if (Math.abs(distance) > 45) setHeroIndex((current) => distance < 0 ? (current + 1) % heroSlides.length : (current - 1 + heroSlides.length) % heroSlides.length)
+            setHeroSwipeStart(null)
+          }}>
+            <div className="hero-copy freshco-hero-copy">
+              <p className="hero-animated-line hero-line-one">
+                {hero!.intro.split(' ').map((word, index) => (
+                  <span key={`${word}-${index}`} style={{ animationDelay: `${index * 90}ms` }}>{word}</span>
+                ))}
+              </p>
+              <h1 className="hero-animated-line hero-line-two">
+                {hero!.heading.split(' ').map((word, index) => (
+                  <span key={`${word}-${index}`} style={{ animationDelay: `${700 + index * 90}ms` }}>{word}</span>
+                ))}
+              </h1>
+              <p className="hero-animated-line hero-line-three">
+                {hero!.description.split(' ').map((word, index) => (
+                  <span key={`${word}-${index}`} style={{ animationDelay: `${1400 + index * 50}ms` }}>{word}</span>
+                ))}
+              </p>
+              <a href={hero!.cta_url || '/shop'} className="hero-shop-link">
+                {hero!.cta_label || 'Shop Now'} <ArrowRight size={15} />
+              </a>
+            </div>
+            <div className="freshco-hero-images" aria-label="Pazuri Fish hero slideshow">
+              {heroSlides.map((slide, index) => (
+                <StorefrontImage
+                  key={`${slide.image_url}-${index}`}
+                  className={index === heroIndex ? 'hero-slide active' : 'hero-slide'}
+                  source={slide.image_url}
+                  alt={index === heroIndex ? 'Fresh seafood from Pazuri Fish' : ''}
+                  loading={index === 0 ? 'eager' : 'lazy'}
+                  fetchPriority={index === 0 ? 'high' : 'auto'}
+                  sizes="100vw"
+                />
               ))}
-            </p>
-            <h1 className="hero-animated-line hero-line-two">
-              {hero.heading.split(' ').map((word, index) => (
-                <span key={`${word}-${index}`} style={{ animationDelay: `${700 + index * 90}ms` }}>{word}</span>
-              ))}
-            </h1>
-            <p className="hero-animated-line hero-line-three">
-              {hero.description.split(' ').map((word, index) => (
-                <span key={`${word}-${index}`} style={{ animationDelay: `${1400 + index * 50}ms` }}>{word}</span>
-              ))}
-            </p>
-          </div>
-          <div className="freshco-hero-images" aria-label="Pazuri Fish hero slideshow">
-            {heroSlides.map((slide, index) => (
-              <StorefrontImage
-                key={`${slide.image_url}-${index}`}
-                className={index === heroIndex ? 'hero-slide active' : 'hero-slide'}
-                source={localImage(slide.image_url, '/images/hero-seafood.png')}
-                alt={index === heroIndex ? 'Fresh seafood from Pazuri Fish' : ''}
-                fallback="/images/hero-seafood.png"
-                loading={index === 0 ? 'eager' : 'lazy'}
-                fetchPriority={index === 0 ? 'high' : 'auto'}
-                sizes="100vw"
-              />
-            ))}
-          </div>
-        </section>
+            </div>
+          </section>
+        ) : (
+          <section className="hero-section freshco-hero hero-empty" aria-label="Featured content">
+            <div className="hero-copy freshco-hero-copy">
+              <p className="hero-animated-line hero-line-one">Fresh from Lake Victoria</p>
+              <h1 className="hero-animated-line hero-line-two">Pazuri Fish</h1>
+              <p className="hero-animated-line hero-line-three">Quality fish, delivered to your door.</p>
+              <a href="/shop" className="hero-shop-link">Shop Now <ArrowRight size={15} /></a>
+            </div>
+          </section>
+        )}
 
         {/* CATEGORY GRID - Redesigned */}
         <section className="category-grid-section" id="categories" aria-label="Product categories">
@@ -773,35 +989,52 @@ function StorefrontPage() {
           <div className="offers-section-heading" style={{ marginBottom: '16px' }}>
             <h2>Offers</h2>
           </div>
-          {offerCards.length > 0 ? (
+          {offersLoading ? (
+            <div className="offers-banner" role="status">Loading current offers…</div>
+          ) : offersError ? (
+            <div className="offers-banner offers-error" role="alert">
+              <div>
+                <h3>Offers are temporarily unavailable</h3>
+                <p>We couldn’t load current offers. Please try again.</p>
+                <button type="button" className="offers-banner-btn" onClick={() => {
+                  clearApiCache()
+                  setOffersRetryCount((count) => count + 1)
+                }}>Try again</button>
+              </div>
+            </div>
+          ) : featuredOffer ? (
             <article className="offers-banner" aria-labelledby="offers-banner-heading">
               <StorefrontImage
                 className="offers-banner-image"
-                source={offerCards[0].image_url || offerCards[0].product?.image_url}
+                source={featuredOffer.image_url || featuredOffer.product?.image_url}
                 alt=""
                 aria-hidden="true"
                 fallback={defaultHero.image_url}
                 sizes="100vw"
               />
               <div className="offers-banner-content">
-                <span className="offers-banner-kicker">{offerCards[0].badge || 'SPECIAL OFFER'}</span>
-                <h2 id="offers-banner-heading">{offerCards[0].title || offerCards[0].product?.name}</h2>
-                <p>{offerCards[0].description}</p>
-                {offerCards[0].discount_value > 0 ? (
-                  <p className="percentage numeric-text">SAVE {formatPercentage(offerCards[0].discount_value)}</p>
-                ) : offerCards[0].original_price > offerCards[0].promo_price ? (
+                <span className="offers-banner-kicker">{featuredOffer.badge || 'SPECIAL OFFER'}</span>
+                <h2 id="offers-banner-heading">{featuredOffer.title || featuredOffer.product?.name}</h2>
+                <p>{featuredOffer.description}</p>
+                {featuredOfferDiscount > 0 ? (
+                  <p className="percentage numeric-text">SAVE {formatPercentage(featuredOfferDiscount)}</p>
+                ) : featuredOfferOriginalPrice > featuredOfferPromoPrice ? (
                   <p className="percentage numeric-text">
-                    SAVE {formatPercentage(Math.round((1 - offerCards[0].promo_price / offerCards[0].original_price) * 100))}
+                    SAVE {formatPercentage(Math.round((1 - featuredOfferPromoPrice / featuredOfferOriginalPrice) * 100))}
                   </p>
                 ) : null}
-                <button
-                  type="button"
-                  className="offers-banner-btn"
-                  onClick={() => addToCart(offerCards[0].product!)}
-                >
-                  {recentlyAddedId === offerCards[0].product?.id ? 'Added to Basket' : 'Add to Cart'}
-                  <ShoppingBasket size={14} />
-                </button>
+                {featuredOfferProduct ? (
+                  <button
+                    type="button"
+                    className="offers-banner-btn"
+                    onClick={() => addToCart(featuredOfferProduct)}
+                  >
+                    {recentlyAddedId === featuredOfferProduct.id ? 'Added to Basket' : 'Add to Cart'}
+                    <ShoppingBasket size={14} />
+                  </button>
+                ) : (
+                  <a className="offers-banner-btn" href="#shop">Browse Products <ArrowRight size={14} /></a>
+                )}
               </div>
             </article>
           ) : (
@@ -815,55 +1048,36 @@ function StorefrontPage() {
           )}
         </section>
 
-        {/* FEATURED PRODUCTS SECTION - Using ProductCatalogSection */}
-        {productsError ? (
-          <section className="featured-section-redesigned" aria-label="Product loading error">
-            <h2>Featured Products</h2>
-            <p role="alert">Products are temporarily unavailable. Please try again.</p>
-            <button type="button" onClick={() => { clearApiCache(); setProductsRetryCount((count) => count + 1) }}>Try again</button>
-          </section>
-        ) : (
-        <ProductCatalogSection
-          id="shop"
-          className="featured-products-grid featured-section-redesigned"
-          categories={['All Products', ...homepageCategories.map(c => c.name)]}
-          products={visibleProducts.filter(p => !p.demo_only && p.is_available !== false && Number(p.stock_quantity ?? 0) > 0)}
-          onAddToCart={addToCart}
-          onViewDetails={(product) => navigate(`/products/${product.id}`)}
-          showSort={true}
-          loading={productsLoading}
-        />
-        )}
-
         {/* DEALS SECTION - Redesigned */}
-        <section className="deals-section-redesigned" aria-label="Deals of the Week">
+        <section className="deals-section-redesigned" id="deals" aria-label="Deals of the Week">
           <div className="deals-section-heading">
             <h2>Deals of the Week</h2>
           </div>
           <div className="deals-list-new">
-            {deals.slice(0, 4).map((deal, index) => {
-              const product = products.find((item) => deal.product_ids?.includes(item.id)) || products.find((item) => item.category === 'Combos') || products[0]
+            {deals.slice(0, 4).map((deal) => {
+              const linkedProduct = (deal.product_ids || [])
+                .map((productId) => products.find((item) => item.id === productId))
+                .find((product): product is Product => Boolean(product))
               const promoPrice = Number(deal.deal_price ?? 0)
-              const originalPrice = Number(deal.original_price ?? product?.price ?? product?.selling_price ?? 0)
+              const originalPrice = Number(deal.original_price ?? (linkedProduct ? getProductPricing(linkedProduct).price : 0))
               const discount = originalPrice > promoPrice && promoPrice > 0
                 ? Math.round((1 - promoPrice / originalPrice) * 100)
                 : 0
               const displayPrice = promoPrice > 0 ? promoPrice : originalPrice
 
               return (
-                <article className="deal-card-new" key={`${deal.id}-${index}`}>
+                <article className="deal-card-new" key={deal.id}>
                   <div className="deal-card-image">
                     <StorefrontImage
-                      source={deal.image_url || product?.image_url || product?.image}
-                      alt={deal.title || product?.name || 'Pazuri deal'}
-                      fallback="/images/products/family-combo.jpg"
+                      source={deal.image_url || linkedProduct?.image_url || linkedProduct?.image}
+                      alt={deal.title || 'Pazuri deal'}
                       sizes="100px"
                     />
                   </div>
                   <div className="deal-card-info">
                     {discount > 0 && <span className="deal-badge">SAVE {discount}%</span>}
-                    <h3 className="deal-card-name">{deal.title || product?.name || 'Pazuri deal'}</h3>
-                    <p className="deal-card-desc">{deal.description || product?.description || ''}</p>
+                    <h3 className="deal-card-name">{deal.title}</h3>
+                    <p className="deal-card-desc">{deal.description || ''}</p>
                     <div className="deal-card-price-row">
                       <strong className="deal-card-price">{formatKsh(displayPrice)}</strong>
                       {originalPrice > displayPrice && <del className="deal-card-original-price">{formatKsh(originalPrice)}</del>}
@@ -873,8 +1087,10 @@ function StorefrontPage() {
                   <button
                     type="button"
                     className="deal-card-add-btn"
-                    onClick={() => addToCart({ ...product, price: displayPrice, selling_price: displayPrice })}
-                    disabled={product?.is_available === false || Number(product?.stock_quantity ?? 0) <= 0}
+                    onClick={() => {
+                      if (linkedProduct) addToCart({ ...linkedProduct, price: displayPrice, selling_price: displayPrice })
+                    }}
+                    disabled={!linkedProduct || linkedProduct.is_available === false || Number(linkedProduct.stock_quantity ?? 0) <= 0}
                   >
                     <ShoppingBasket size={16} strokeWidth={2} />
                   </button>
@@ -913,16 +1129,31 @@ function StorefrontPage() {
 
       <footer className="site-footer freshco-footer" id="contact">
         <div className="footer-brand"><a className="brand-block" href="#top"><PazuriBrand /></a><p>Fresh Delivery Every Day</p></div>
-        <div className="footer-links"><h4>Explore</h4><ul><li><a href="/">Home</a></li><li><a href="/shop">Shop</a></li><li><a href="/loyalty">My Rewards</a></li><li><a href="/categories">Categories</a></li><li><a href="#offers">Offers</a></li></ul></div>
+        <div className="footer-links"><h4>Explore</h4><ul><li><a href="/">Home</a></li><li><a href="/shop">Shop</a></li><li><a href="/account">My Account</a></li><li><a href="/loyalty">My Rewards</a></li><li><a href="/categories">Categories</a></li><li><a href="#offers">Offers</a></li></ul></div>
         <div className="footer-contact"><h4>Contact</h4><ul><li><Phone size={15} /><a className="phone-number" href={`tel:${normalizeKenyanPhone(businessPhone) || businessPhone}`}>{formatKenyanPhone(businessPhone)}</a></li><li><MapPin size={15} /><span>Soleri Apartments, Shop No. 3, Maboko Road, Langata, Nairobi</span></li></ul></div>
-        <div className="footer-actions"><h4>Follow Us</h4><div className="social-links"><a href="https://www.tiktok.com" target="_blank" rel="noreferrer" aria-label="TikTok"><FaTiktok aria-hidden="true" /></a><a href="https://www.facebook.com" target="_blank" rel="noreferrer" aria-label="Facebook"><FaFacebookF aria-hidden="true" /></a><a href="https://www.instagram.com" target="_blank" rel="noreferrer" aria-label="Instagram"><FaInstagram aria-hidden="true" /></a></div></div>
-        <div className="copyright-bar"><span>© <span className="year-value">2026</span> Pazuri Fish. All rights reserved.</span><div><a href="#privacy">Privacy Policy</a><a href="#terms">Terms and Conditions</a></div></div>
+        <div className="footer-hours">
+          <h4>PAZURI FISH OPENING HOURS</h4>
+          {openingHoursLines(businessHoursStatus?.schedule || defaultBusinessSchedule).map((line) => <p key={line}>{line}</p>)}
+          <p className="footer-shop-status" role="status" aria-live="polite">
+            {businessHoursStatus
+              ? businessHoursStatus.can_order ? 'Open for online orders' : businessHoursStatus.is_open ? 'Online ordering is paused' : 'Currently closed'
+              : businessHoursLoadError ? 'Shop status unavailable' : 'Checking shop status…'}
+          </p>
+        </div>
+        <div className="footer-actions"><h4>Follow Us</h4><div className="social-links"><a href="https://www.tiktok.com/@pazurifish?_r=1&amp;_t=ZS-9CAD7R0dJLB" target="_blank" rel="noopener noreferrer" aria-label="Visit Pazuri Fish on TikTok"><FaTiktok aria-hidden="true" /></a><a href="https://www.facebook.com" target="_blank" rel="noreferrer" aria-label="Facebook"><FaFacebookF aria-hidden="true" /></a><a href="https://www.instagram.com/pazurifish?avpt=MW04Mzk1ejU3bnp6aw==" target="_blank" rel="noopener noreferrer" aria-label="Visit Pazuri Fish on Instagram"><FaInstagram aria-hidden="true" /></a></div></div>
+        <div className="copyright-bar"><span>© <span className="year-value">2026</span> Pazuri Fish. All rights reserved.</span><div><Link to="/privacy-policy">Privacy Policy</Link><button type="button" className="privacy-settings-link" onClick={() => window.dispatchEvent(new Event(PRIVACY_CONSENT_EVENT))}>Privacy Settings</button><Link to="/terms-and-conditions">Terms and Conditions</Link></div></div>
       </footer>
 
       {basketOpen ? <button type="button" className="basket-overlay" aria-label="Dismiss basket overlay" onClick={() => setBasketOpen(false)} /> : null}
-      <aside className={basketOpen ? 'basket-drawer open' : 'basket-drawer'} id="basket" aria-live="polite">
+      <aside className={basketOpen ? 'basket-drawer open' : 'basket-drawer'} id="basket" aria-live="polite" aria-hidden={!basketOpen} inert={!basketOpen}>
         <div className="basket-header">
-          <h3>Your basket</h3>
+          <div className="basket-heading">
+            <PazuriBrand className="basket-brand" />
+            <div>
+              <span className="checkout-eyebrow">SHOPPING CART</span>
+              <h3>Your Basket</h3>
+            </div>
+          </div>
           <button type="button" aria-label="Close basket" onClick={() => setBasketOpen(false)}><X size={18} /></button>
         </div>
 
@@ -934,19 +1165,20 @@ function StorefrontPage() {
               {cart.map((item) => (
                 <div key={item.id} className="basket-item">
                   <StorefrontImage className="basket-item-image" source={item.image_url || item.image} alt="" sizes="58px" loading="eager" />
-                  <div>
+                  <div className="basket-item-copy">
                     <h4>{item.name}</h4>
-                    <p><span className="numeric">{formatKsh(getProductPricing(item).price)}</span> each</p>
+                    <p><span className="numeric">{formatKsh(getProductPricing(item).price)}</span> {item.unit || 'each'}</p>
                     {item.demo_only ? <span className="demo-cart-label">Demo item · not orderable</span> : null}
-                  </div>
-                  <div className="basket-controls">
-                    <div className="quantity-box">
-                      <button type="button" onClick={() => updateQuantity(item.id, -1)} aria-label={`Decrease quantity for ${item.name}`}><Minus size={14} /></button>
-                      <span className="numeric">{item.quantity}</span>
-                      <button type="button" onClick={() => updateQuantity(item.id, 1)} aria-label={`Increase quantity for ${item.name}`}><Plus size={14} /></button>
+                    <div className="basket-controls">
+                      <div className="quantity-box">
+                        <button type="button" onClick={() => updateQuantity(item.id, -1)} aria-label={`Decrease quantity for ${item.name}`}><Minus size={14} /></button>
+                        <span className="numeric">{item.quantity}</span>
+                        <button type="button" onClick={() => updateQuantity(item.id, 1)} aria-label={`Increase quantity for ${item.name}`}><Plus size={14} /></button>
+                      </div>
+                      <button type="button" className="inline-remove" onClick={() => removeFromCart(item.id)}>Remove</button>
                     </div>
-                    <button type="button" className="inline-remove" onClick={() => removeFromCart(item.id)}>Remove</button>
                   </div>
+                  <strong className="basket-item-subtotal numeric">{formatKsh(getProductPricing(item).price * item.quantity)}</strong>
                 </div>
               ))}
             </div>
@@ -955,7 +1187,7 @@ function StorefrontPage() {
               <div><span>Subtotal</span><strong className="numeric">{formatKsh(subtotal)}</strong></div>
               <button type="button" className="clear-button" onClick={clearCart}>Remove all</button>
             </div>
-            <button type="button" className="checkout-button" onClick={() => setCheckoutOpen(true)}>CHECKOUT</button>
+            <button type="button" className="checkout-button" onClick={() => { setBasketOpen(false); setCheckoutOpen(true) }}>CHECKOUT</button>
             <button type="button" className="continue-shopping" onClick={() => setBasketOpen(false)}>Continue shopping</button>
           </>
         )}
@@ -964,76 +1196,100 @@ function StorefrontPage() {
       {checkoutOpen ? (
         <div className="checkout-modal-backdrop" onClick={() => setCheckoutOpen(false)}>
           <div className="checkout-modal" onClick={(event) => event.stopPropagation()}>
-            <div className="basket-header">
-              <h3>Checkout</h3>
+            <div className="basket-header checkout-header">
+              <div className="checkout-brand-heading">
+                <PazuriBrand className="checkout-brand" />
+                <div>
+                  <span className="checkout-eyebrow">SECURE ORDER</span>
+                  <h3>Checkout</h3>
+                </div>
+              </div>
               <button type="button" aria-label="Close checkout" onClick={() => setCheckoutOpen(false)}><X size={18} /></button>
             </div>
 
             <form onSubmit={handleCheckoutSubmit} className="checkout-form">
-              <div className="checkout-order-items" aria-label="Items in your order">
-                {cart.map((item) => (
-                  <div className="checkout-order-item" key={item.id}>
-                    <StorefrontImage source={item.image_url || item.image} alt="" sizes="42px" loading="eager" />
-                    <span>{item.name} · <span className="numeric">{formatKsh(getProductPricing(item).price)}</span> each × <span className="numeric">{item.quantity}</span></span>
-                    <strong className="numeric">{formatKsh(getProductPricing(item).price * item.quantity)}</strong>
-                  </div>
-                ))}
-              </div>
-              <label>
-                <span>Full name</span>
-                <input autoComplete="name" required value={checkoutForm.full_name} onChange={(event) => { setCheckoutError(''); setCheckoutForm({ ...checkoutForm, full_name: event.target.value }) }} />
-              </label>
-              <label>
-                <span>Mobile phone number</span>
-                <div className="phone-input-wrapper">
-                  <span className="phone-prefix">🇰🇪 +254</span>
-                  <input aria-label="Mobile phone number" type="tel" inputMode="numeric" autoComplete="tel" required value={checkoutForm.phone} onChange={(event) => { setCheckoutError(''); setCheckoutForm({ ...checkoutForm, phone: toKenyanNationalInput(event.target.value) }) }} />
+              <div className="checkout-layout">
+                <div className="checkout-main-column">
+                  <section className="checkout-card checkout-shipping-card" aria-label="Shipping information">
+                    <div className="checkout-section-title">
+                      <span className="checkout-step-number">01</span>
+                      <div><h4>Customer information</h4><p>Enter the details needed for this order.</p></div>
+                    </div>
+                    <div className="checkout-field-grid">
+                      <label>
+                        <span>Full Name</span>
+                        <input aria-label="Full Name" placeholder="Enter your full name" autoComplete="name" required value={checkoutForm.name} onChange={(event) => { setCheckoutError(''); setCheckoutForm({ ...checkoutForm, name: event.target.value }) }} />
+                      </label>
+                      <label>
+                        <span>Mobile Number</span>
+                        <div className="phone-input-wrapper checkout-phone-input-wrapper">
+                          <span className="phone-prefix checkout-phone-prefix">🇰🇪 +254</span>
+                          <input className="checkout-mobile-number-input" aria-label="Mobile Number" placeholder="Enter your M-Pesa or mobile number" type="tel" inputMode="numeric" autoComplete="tel-national" required value={checkoutForm.phone} onChange={(event) => { setCheckoutError(''); setCheckoutForm({ ...checkoutForm, phone: toKenyanNationalInput(event.target.value) }) }} />
+                        </div>
+                      </label>
+                      <label className="checkout-instructions-field">
+                        <span>Custom Order Location / Instructions <small>(optional)</small></span>
+                        <textarea
+                          aria-label="Custom Order Location / Instructions"
+                          placeholder="Enter your preferred delivery location or any special order instructions (optional)"
+                          rows={3}
+                          value={checkoutForm.instructions}
+                          onChange={(event) => setCheckoutForm({ ...checkoutForm, instructions: event.target.value })}
+                        />
+                      </label>
+                    </div>
+                  </section>
+
                 </div>
-              </label>
-              <label>
-                <span>Delivery location</span>
-                <input autoComplete="street-address" required value={checkoutForm.location} onChange={(event) => { setCheckoutError(''); setCheckoutForm({ ...checkoutForm, location: event.target.value }) }} placeholder="Langata, Nairobi" />
-              </label>
-              <label>
-                <span>Additional order instructions</span>
-                <textarea value={checkoutForm.instructions} onChange={(event) => setCheckoutForm({ ...checkoutForm, instructions: event.target.value })} rows={4} />
-              </label>
-              <section className="checkout-loyalty" aria-label="Rewards points">
-                <h4>Use rewards points</h4>
-                {checkoutLoyaltyLoading ? <p role="status">Loading rewards balance…</p> : checkoutLoyalty ? (
-                  <>
-                    <p>You have <strong className="numeric">{checkoutLoyalty.account.available_points.toLocaleString()}</strong> points. Each point is worth {formatKsh(loyaltyPointValue)}.</p>
-                    <label>
-                      <span>Points to redeem (up to {loyaltyMaximumPoints.toLocaleString()})</span>
-                      <input
-                        type="number"
-                        inputMode="numeric"
-                        min="0"
-                        max={loyaltyMaximumPoints}
-                        step="1"
-                        value={pointsToRedeem}
-                        disabled={!checkoutLoyalty.settings.programme_active || loyaltyMaximumPoints === 0}
-                        onChange={(event) => { setCheckoutError(''); setPointsToRedeem(event.target.value) }}
-                      />
-                    </label>
-                    {!checkoutPhoneMatchesLoyalty && checkoutForm.phone && (
-                      <p className="checkout-error" role="status">Use the same phone number registered to your rewards account.</p>
-                    )}
-                    {loyaltyDiscount > 0 && <p className="checkout-summary-row"><span>Rewards discount</span><strong className="numeric">−{formatKsh(loyaltyDiscount)}</strong></p>}
-                  </>
-                ) : (
-                  <p>
-                    {checkoutLoyaltyError || <><Link to="/loyalty">Sign in to your rewards account</Link> to redeem points.</>}
-                  </p>
-                )}
-              </section>
-              <div className="checkout-summary-row"><span>Subtotal</span><strong className="numeric">{formatKsh(subtotal)}</strong></div>
-              <div className="checkout-summary-row"><span>Delivery fee</span><strong>To be confirmed</strong></div>
-              <div className="checkout-summary-row checkout-total-row"><span>Total before delivery</span><strong className="numeric">{formatKsh(Math.max(0, subtotal - loyaltyDiscount))}</strong></div>
-              <p className="checkout-payment-note">Delivery charges and available payment methods are confirmed by our team after the order is placed. The total shown excludes any delivery fee.</p>
-              {hasDemoCartItems ? <p className="checkout-error" role="alert">Demo items are for presentation only. Remove them before placing an order.</p> : null}
-              {checkoutError ? <p className="checkout-error" role="alert">{checkoutError}</p> : null}
-              <button type="submit" className="primary-button" disabled={checkoutSubmitting || hasDemoCartItems}>{checkoutSubmitting ? 'Placing order…' : 'Place Order'}</button>
+
+                <aside className="checkout-summary-column" aria-label="Checkout summary">
+                  <section className="checkout-card checkout-summary-card" aria-label="Order summary">
+                    <div className="checkout-section-title">
+                      <span className="checkout-step-number">04</span>
+                      <div><h4>Order summary</h4><p>{totalItems} item{totalItems === 1 ? '' : 's'} in your basket</p></div>
+                    </div>
+                    <div className="checkout-order-items">
+                      {cart.map((item) => (
+                        <div className="checkout-order-item" key={`${item.id}:${item.variation_id || 0}`}>
+                          <StorefrontImage source={item.image_url || item.image} alt="" sizes="48px" loading="eager" />
+                          <span className="checkout-order-item-copy">
+                            <strong>{item.name}</strong>
+                            {item.variation_name ? <small>{item.variation_name}</small> : null}
+                            <small>{item.quantity} × <span className="numeric">{formatKsh(getProductPricing(item).price)}</span></small>
+                          </span>
+                          <strong className="numeric">{formatKsh(getProductPricing(item).price * item.quantity)}</strong>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="checkout-summary-lines">
+                      <div className="checkout-summary-row"><span>Subtotal</span><strong className="numeric">{formatKsh(subtotal)}</strong></div>
+                      <div className="checkout-summary-row checkout-delivery-fee-row"><span>Delivery / pickup</span><strong>To be confirmed</strong></div>
+                      <div className="checkout-summary-row checkout-total-row"><span>Order total</span><strong>{formatKsh(payableBeforePrepaid)}</strong></div>
+                    </div>
+                    {businessHoursStatus && !businessHoursStatus.can_order ? (
+                      <div className="checkout-error" role="status">
+                        <strong>{businessHoursStatus.is_open ? 'ONLINE ORDERING IS PAUSED' : 'PAZURI FISH IS CURRENTLY CLOSED'}</strong>
+                        <p>
+                          {businessHoursStatus.is_open
+                            ? 'Online ordering is temporarily paused. Please try again later.'
+                            : 'Thank you for choosing Pazuri Fish. Our shop is currently closed. Please come back during our opening hours to place your order.'}
+                        </p>
+                        {!businessHoursStatus.is_open && businessHoursStatus.next_open_at ? (
+                          <p>We reopen {formatNextBusinessOpening(businessHoursStatus.next_open_at)} (Africa/Nairobi).</p>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {!businessHoursStatus && businessHoursLoadError ? (
+                      <p className="checkout-error" role="alert">Shop hours could not be verified. Please retry before placing your order.</p>
+                    ) : null}
+                    {hasDemoCartItems ? <p className="checkout-error" role="alert">Demo items are for presentation only. Remove them before placing an order.</p> : null}
+                    {checkoutError ? <p className="checkout-error" role="alert">{checkoutError}</p> : null}
+                    <button type="submit" className="primary-button" disabled={checkoutSubmitting || hasDemoCartItems || !businessHoursStatus?.can_order}>{checkoutSubmitting ? 'Placing order…' : 'PLACE ORDER'}</button>
+                    <p className="checkout-payment-note">Delivery or pickup arrangements and any applicable fee will be confirmed by our team.</p>
+                  </section>
+
+                </aside>
+              </div>
             </form>
           </div>
         </div>
@@ -1050,25 +1306,33 @@ function StorefrontPage() {
           orderSubtotal={paymentSuccess.subtotal}
           deliveryFee={paymentSuccess.deliveryFee}
           trackingNumber={paymentSuccess.trackingNumber}
-          paymentStatus={paymentSuccess.paymentStatus}
-          paymentMethod={paymentSuccess.paymentMethod}
+          orderStatus={paymentSuccess.orderStatus}
+          resultMessage={paymentSuccess.resultMessage}
           createdAt={paymentSuccess.createdAt}
           customerName={paymentSuccess.customerName}
           customerPhone={paymentSuccess.customerPhone}
           onContinueShopping={() => {
             setPaymentSuccess({ show: false })
-            navigate('/')
+            if (paymentSuccess.status === 'pending' || paymentSuccess.retryable) {
+              setCheckoutOpen(true)
+              setBasketOpen(true)
+              setCheckoutError('')
+            } else {
+              navigate('/')
+            }
           }}
+          continueLabel={paymentSuccess.status === 'pending' ? 'Return to checkout' : paymentSuccess.retryable ? 'Try M-Pesa again' : undefined}
           onViewOrder={() => {
             setPaymentSuccess({ show: false })
             if (paymentSuccess.trackingNumber || paymentSuccess.orderNumber) {
               navigate(`/track/${encodeURIComponent(paymentSuccess.trackingNumber || paymentSuccess.orderNumber || '')}`)
             }
           }}
+          viewOrderLabel="TRACK MY ORDER"
           onPrint={() => window.print()}
-          showContinueShopping={true}
+          showContinueShopping={false}
           showViewOrder={true}
-          showPrint={true}
+          showPrint={false}
         />
       )}
 
@@ -1079,17 +1343,27 @@ function StorefrontPage() {
 function MobileBottomNavigation() {
   const navigate = useNavigate()
   const { pathname, hash } = useLocation()
-  const [cartCount, setCartCount] = useState(() => {
-    return readCartItems().reduce((total, item) => total + Number(item.quantity || 0), 0)
-  })
+  const getCartCount = () => readCartItems().reduce((total, item) => total + Number(item.quantity || 0), 0)
+  const [cartCount, setCartCount] = useState(getCartCount)
 
   useEffect(() => {
     const updateCount = (event: Event) => {
-      const detail = (event as CustomEvent<number>).detail
-      if (Number.isFinite(detail)) setCartCount(detail)
+      const detail = (event as CustomEvent<unknown>).detail
+      if (typeof detail === 'number' && Number.isFinite(detail)) {
+        setCartCount(Math.max(0, detail))
+      } else {
+        setCartCount(getCartCount())
+      }
+    }
+    const updateFromStorage = (event: StorageEvent) => {
+      if (event.key === CART_STORAGE_KEY || event.key === null) setCartCount(getCartCount())
     }
     window.addEventListener('pazuri:cartchange', updateCount)
-    return () => window.removeEventListener('pazuri:cartchange', updateCount)
+    window.addEventListener('storage', updateFromStorage)
+    return () => {
+      window.removeEventListener('pazuri:cartchange', updateCount)
+      window.removeEventListener('storage', updateFromStorage)
+    }
   }, [])
 
   if (pathname.startsWith('/admin')) return null
@@ -1097,14 +1371,16 @@ function MobileBottomNavigation() {
   const navItems = [
     { id: 'home', label: 'Home', icon: <Home size={22} /> },
     { id: 'shop', label: 'Shop', icon: <Package size={22} /> },
-    { id: 'cart', label: 'Cart', icon: <ShoppingCart size={22} strokeWidth={2} /> },
+    { id: 'cart', label: 'Cart', icon: <ShoppingCart size={22} strokeWidth={2} />, badge: cartCount },
     { id: 'rewards', label: 'Rewards', icon: <Gift size={22} /> },
     { id: 'blog', label: 'Blog', icon: <Newspaper size={22} /> },
+    { id: 'account', label: 'Account', icon: <UserRound size={22} /> },
   ]
 
   const getActiveId = () => {
     if (pathname === '/' && !hash) return 'home'
     if (pathname.startsWith('/shop') || pathname.startsWith('/products/')) return 'shop'
+    if (pathname === '/account') return 'account'
     if (pathname === '/loyalty') return 'rewards'
     if (pathname.startsWith('/blog')) return 'blog'
     return 'home'
@@ -1130,6 +1406,9 @@ function MobileBottomNavigation() {
         break
       case 'blog':
         navigate('/blog')
+        break
+      case 'account':
+        navigate('/account')
         break
     }
   }
@@ -1159,7 +1438,7 @@ function AdminLoginPage() {
     try {
       const payload = await authApi.login(email, password)
       if (payload.token) localStorage.setItem('pazuri-admin-token', payload.token)
-      navigate('/admin/dashboard')
+      navigate('/admin')
     } catch (submissionError) {
       setError(submissionError instanceof Error ? submissionError.message : 'Unable to sign in.')
     } finally {
@@ -1234,271 +1513,223 @@ function AdminLoginPage() {
 }
 
 function OverviewSection() {
-  const [stats, setStats] = useState({
-    revenue: 0,
-    orders: 0,
-    completed: 0,
-    pending: 0,
-    totalProducts: 0,
-    totalCategories: 0,
-    activeOffers: 0,
-    activeDeals: 0,
-    lowStock: 0,
-    outOfStock: 0,
-  })
+  const [overview, setOverview] = useState<AdminOverviewReport | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
 
-  useEffect(() => {
+  const loadOverview = useCallback(async () => {
     const token = localStorage.getItem('pazuri-admin-token')
-    if (!token) return
-
-    const load = async () => {
-      try {
-        const [ordersRes, productsRes, categoriesRes, offersRes, dealsRes] = await Promise.all([
-          adminApi.orders.list(token),
-          adminApi.products.list(token),
-          adminApi.categories.list(token),
-          adminApi.offers.list(token),
-          publicApi.deals.list(),
-        ])
-        const orders = ordersRes.orders || []
-        const products = productsRes.products || []
-        const categories = categoriesRes.categories || []
-        const offers = offersRes.offers || []
-        const deals = dealsRes.deals || []
-
-        setStats({
-          revenue: orders.filter((order: { order_status: string }) => order.order_status !== 'CANCELLED').reduce((sum: number, order: { total: number }) => sum + Number(order.total || 0), 0),
-          orders: orders.length,
-          completed: orders.filter((order: { order_status: string }) => order.order_status === 'COMPLETED').length,
-          pending: orders.filter((order: { order_status: string }) => ['PENDING_CONFIRMATION', 'PENDING'].includes(order.order_status)).length,
-          totalProducts: products.length,
-          totalCategories: categories.length,
-          activeOffers: offers.filter((offer: { is_published: boolean }) => offer.is_published).length,
-          activeDeals: deals.filter((deal: { is_active: boolean }) => deal.is_active).length,
-          lowStock: products.filter((product: { stock_quantity: number; minimum_stock: number }) => Number(product.stock_quantity) <= Number(product.minimum_stock || 0)).length,
-          outOfStock: products.filter((product: { stock_quantity: number }) => Number(product.stock_quantity) <= 0).length,
-        })
-      } catch {
-        setStats({ revenue: 0, orders: 0, completed: 0, pending: 0, totalProducts: 0, totalCategories: 0, activeOffers: 0, activeDeals: 0, lowStock: 0, outOfStock: 0 })
-      }
+    if (!token) {
+      setOverview(null)
+      setError('Administrator session is missing. Sign in again to load Overview.')
+      setLoading(false)
+      return
     }
 
-    load()
+    setError('')
+    try {
+      const response = await adminApi.overview.report(token)
+      setOverview(response.overview)
+    } catch (loadError) {
+      console.error('Unable to load the administrator Overview report.', loadError)
+      setOverview(null)
+      setError(loadError instanceof Error ? loadError.message : 'Unable to load the Overview report.')
+    } finally {
+      setLoading(false)
+    }
   }, [])
 
+  useEffect(() => {
+    void loadOverview()
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void loadOverview()
+    }, 30_000)
+    return () => window.clearInterval(refreshTimer)
+  }, [loadOverview])
+
   return (
-    <div className="section">
+    <div className="section overview-page">
       <div className="page-header">
         <div className="page-header-content">
-          <p className="section-kicker">Dashboard</p>
+          <p className="section-kicker">Business performance</p>
           <h1 className="page-title">Overview</h1>
-          <p className="page-subtitle">Track your business performance at a glance</p>
+          <p className="page-subtitle">
+            {overview
+              ? `Reporting activity since ${new Date(overview.baseline_at).toLocaleDateString()}`
+              : 'Live reporting from verified business activity'}
+          </p>
         </div>
         <div className="page-header-actions">
-          <button className="btn btn-secondary" onClick={() => window.location.reload()}>
-            <RotateCcw size={16} /> Refresh
+          <button className="btn btn-secondary" onClick={() => void loadOverview()} disabled={loading}>
+            <RotateCcw size={16} /> {loading ? 'Updating…' : 'Refresh'}
           </button>
         </div>
       </div>
 
-      <div className="admin-grid">
-        <div className="stat-card">
-          <div className="stat-card-icon orange">
-            <DollarSign size={24} />
+      {error && <p className="overview-error" role="alert">{error}</p>}
+      {loading && !overview ? (
+        <p className="overview-loading" role="status">Loading reporting data…</p>
+      ) : overview && (
+        <>
+          <div className="overview-metrics-grid">
+            <OverviewMetric icon={<DollarSign size={19} />} label="Confirmed revenue" value={formatKsh(Number(overview.confirmed_revenue ?? overview.total_revenue ?? 0))} accent="orange" />
+            <OverviewMetric icon={<ShoppingBag size={19} />} label="Total orders" value={overview.total_orders.toLocaleString()} />
+            <OverviewMetric icon={<Package size={19} />} label="Products sold" value={overview.total_products_sold.toLocaleString()} />
+            <OverviewMetric icon={<Users size={19} />} label="Customers" value={overview.total_customers.toLocaleString()} />
           </div>
-          <div className="stat-card-content">
-            <span className="stat-card-label">Total Revenue</span>
-            <strong className="stat-card-value">{formatKsh(stats.revenue)}</strong>
-            <span className="stat-card-trend positive">+12.5% vs last month</span>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-card-icon">
-            <Package size={24} />
-          </div>
-          <div className="stat-card-content">
-            <span className="stat-card-label">Total Orders</span>
-            <strong className="stat-card-value">{stats.orders.toLocaleString()}</strong>
-            <span className="stat-card-trend positive">+8.2% vs last month</span>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-card-icon success">
-            <CheckCircle size={24} />
-          </div>
-          <div className="stat-card-content">
-            <span className="stat-card-label">Completed Orders</span>
-            <strong className="stat-card-value">{stats.completed.toLocaleString()}</strong>
-            <span className="stat-card-trend positive">+5.1% vs last month</span>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-card-icon warning">
-            <Clock size={24} />
-          </div>
-          <div className="stat-card-content">
-            <span className="stat-card-label">Pending Orders</span>
-            <strong className="stat-card-value">{stats.pending.toLocaleString()}</strong>
-            <span className="stat-card-trend negative">-2.3% vs last month</span>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-card-icon">
-            <Package size={24} />
-          </div>
-          <div className="stat-card-content">
-            <span className="stat-card-label">Total Products</span>
-            <strong className="stat-card-value">{stats.totalProducts.toLocaleString()}</strong>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-card-icon">
-            <Tag size={24} />
-          </div>
-          <div className="stat-card-content">
-            <span className="stat-card-label">Total Categories</span>
-            <strong className="stat-card-value">{stats.totalCategories.toLocaleString()}</strong>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-card-icon orange">
-            <Star size={24} />
-          </div>
-          <div className="stat-card-content">
-            <span className="stat-card-label">Active Offers</span>
-            <strong className="stat-card-value">{stats.activeOffers.toLocaleString()}</strong>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-card-icon">
-            <Star size={24} />
-          </div>
-          <div className="stat-card-content">
-            <span className="stat-card-label">Active Deals</span>
-            <strong className="stat-card-value">{stats.activeDeals.toLocaleString()}</strong>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-card-icon warning">
-            <AlertCircle size={24} />
-          </div>
-          <div className="stat-card-content">
-            <span className="stat-card-label">Low Stock Products</span>
-            <strong className="stat-card-value">{stats.lowStock.toLocaleString()}</strong>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-card-icon warning">
-            <XCircle size={24} />
-          </div>
-          <div className="stat-card-content">
-            <span className="stat-card-label">Out of Stock Products</span>
-            <strong className="stat-card-value">{stats.outOfStock.toLocaleString()}</strong>
-          </div>
-        </div>
-      </div>
 
-      <div className="dashboard-section">
-        <div className="dashboard-section-header">
-          <h2 className="dashboard-section-title">Sales Overview</h2>
-          <span className="dashboard-section-action">View all</span>
-        </div>
-        <div className="chart-placeholder">
-          <span>Sales chart placeholder - connect to analytics API</span>
-        </div>
-      </div>
+          <div className="overview-section">
+            <h2>Order status</h2>
+            <div className="overview-status-grid">
+              <OverviewMetric icon={<Clock size={19} />} label="Pending" value={overview.pending_orders.toLocaleString()} accent="orange" />
+              <OverviewMetric icon={<CheckCircle size={19} />} label="Completed orders" value={overview.completed_orders.toLocaleString()} accent="green" />
+              <OverviewMetric icon={<ShoppingBag size={19} />} label="Completed sales" value={Number(overview.completed_sales_count ?? overview.completed_orders ?? 0).toLocaleString()} accent="green" />
+              <OverviewMetric icon={<Clock size={19} />} label="Partially paid" value={Number(overview.partially_paid_online_orders ?? 0).toLocaleString()} accent="orange" />
+              <OverviewMetric icon={<XCircle size={19} />} label="Cancelled" value={overview.cancelled_orders.toLocaleString()} />
+              <OverviewMetric icon={<DollarSign size={19} />} label="Average order value" value={formatKsh(overview.average_order_value)} />
+            </div>
+          </div>
 
-      <div className="dashboard-section">
-        <div className="dashboard-section-header">
-          <h2 className="dashboard-section-title">Quick Stats</h2>
-        </div>
-        <div className="quick-stats">
-          <div className="quick-stat">
-            <div className="quick-stat-icon">
-              <Users size={20} />
+          <div className="overview-section">
+            <div className="overview-section-heading">
+              <div><h2>Sales performance</h2><p>Confirmed payments and completed sales are tracked separately</p></div>
+              <span className="overview-growth">{overview.sales_growth_percent.toFixed(1)}% growth</span>
             </div>
-            <div className="quick-stat-content">
-              <span className="quick-stat-label">Total Customers</span>
-              <strong className="quick-stat-value">—</strong>
+            <div className="overview-revenue-grid">
+              <div><span>Today</span><strong>{formatKsh(overview.daily_revenue)}</strong></div>
+              <div><span>This week</span><strong>{formatKsh(overview.weekly_revenue)}</strong></div>
+              <div><span>This month</span><strong>{formatKsh(overview.monthly_revenue)}</strong></div>
+              <div><span>Confirmed revenue</span><strong>{formatKsh(Number(overview.confirmed_revenue ?? overview.total_revenue ?? 0))}</strong></div>
+              <div><span>Completed sales value</span><strong>{formatKsh(Number(overview.completed_sales_total ?? overview.total_sales ?? 0))}</strong></div>
             </div>
-          </div>
-          <div className="quick-stat">
-            <div className="quick-stat-icon orange">
-              <Package size={20} />
-            </div>
-            <div className="quick-stat-content">
-              <span className="quick-stat-label">Products Sold</span>
-              <strong className="quick-stat-value">—</strong>
-            </div>
-          </div>
-          <div className="quick-stat">
-            <div className="quick-stat-icon success">
-              <CheckCircle size={20} />
-            </div>
-            <div className="quick-stat-content">
-              <span className="quick-stat-label">Conversion Rate</span>
-              <strong className="quick-stat-value">—</strong>
+            <div className="overview-chart" aria-label="Revenue for the last seven days">
+              {overview.sales_chart.map((day) => {
+                const maxRevenue = Math.max(...overview.sales_chart.map((entry) => entry.revenue), 1)
+                const height = day.revenue > 0 ? Math.max((day.revenue / maxRevenue) * 100, 4) : 0
+                return (
+                  <div className="overview-chart-column" key={day.date}>
+                    <span className="overview-chart-amount">{formatKsh(day.revenue)}</span>
+                    <div className="overview-chart-track">
+                      <div className="overview-chart-bar" style={{ height: `${height}%` }} />
+                    </div>
+                    <span className="overview-chart-date">{new Date(`${day.date}T00:00:00`).toLocaleDateString(undefined, { weekday: 'short' })}</span>
+                  </div>
+                )
+              })}
             </div>
           </div>
-          <div className="quick-stat">
-            <div className="quick-stat-icon warning">
-              <Clock size={20} />
-            </div>
-            <div className="quick-stat-content">
-              <span className="quick-stat-label">Avg Order Value</span>
-              <strong className="quick-stat-value">{stats.orders > 0 ? formatKsh(Math.round(stats.revenue / stats.orders)) : '—'}</strong>
-            </div>
-          </div>
-        </div>
-      </div>
 
-      <div className="dashboard-section">
-        <div className="dashboard-section-header">
-          <h2 className="dashboard-section-title">Recent Orders</h2>
-          <span className="dashboard-section-action">View all</span>
-        </div>
-        <div className="admin-table-wrap">
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>Order #</th>
-                <th>Customer</th>
-                <th>Total</th>
-                <th>Payment</th>
-                <th>Status</th>
-                <th>Date</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: '48px', color: 'var(--color-text-tertiary)' }}>
-                  No recent orders
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+          <div className="overview-lower-grid">
+            <section className="overview-section">
+              <h2>Top-selling products</h2>
+              {overview.top_selling_products.length ? (
+                <ol className="overview-products-list">
+                  {overview.top_selling_products.map((product) => (
+                    <li key={product.product_name}><span>{product.product_name}</span><strong>{product.quantity_sold.toLocaleString()}</strong></li>
+                  ))}
+                </ol>
+              ) : <p className="overview-empty">No verified product sales yet.</p>}
+            </section>
+            <section className="overview-section">
+              <h2>Recent activity</h2>
+              {overview.recent_activity.length ? (
+                <ul className="overview-activity-list">
+                  {overview.recent_activity.map((activity, index) => (
+                    <li key={`${activity.order_number}-${activity.created_at}-${index}`}>
+                      <strong>{activity.order_number} · {activity.status}</strong>
+                      <span>{activity.note || 'Order status updated'}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="overview-empty">No activity since the reporting baseline.</p>}
+            </section>
+          </div>
+
+          <section className="overview-section">
+            <h2>Recent orders</h2>
+            {overview.recent_orders.length ? (
+              <div className="admin-table-wrap">
+                <table className="admin-table overview-orders-table">
+                  <thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Payment</th><th>Status</th><th>Date</th></tr></thead>
+                  <tbody>
+                    {overview.recent_orders.map((order) => (
+                      <tr key={order.order_number}>
+                        <td>{order.order_number}</td><td>{order.customer_name}</td>
+                        <td>{formatKsh(order.total)}</td><td>{order.payment_status}</td>
+                        <td>{order.order_status}</td>
+                        <td>{order.created_at ? new Date(order.created_at).toLocaleDateString() : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="overview-empty">No orders since the reporting baseline.</p>}
+          </section>
+        </>
+      )}
     </div>
   )
 }
-function ProductsSection() {
+
+function OverviewMetric({ icon, label, value, accent = 'blue' }: {
+  icon: React.ReactNode
+  label: string
+  value: string
+  accent?: 'blue' | 'orange' | 'green'
+}) {
+  return (
+    <div className="overview-metric">
+      <span className={`overview-metric-icon ${accent}`}>{icon}</span>
+      <span className="overview-metric-label">{label}</span>
+      <strong className="overview-metric-value">{value}</strong>
+    </div>
+  )
+}
+
+type ProductManagementForm = {
+  name: string
+  description: string
+  specifications: string
+  category: string
+  category_id: string
+  selling_price: string
+  discount_price: string
+  unit: string
+  image_url: string
+  stock_quantity: string
+  minimum_stock: string
+  is_available: boolean
+  featured: boolean
+  status: string
+  sku: string
+  specification_options: string[]
+  selected_specifications: string[]
+  serving_sizes: string[]
+  custom_specification: string
+}
+
+function ProductsSection({ initialCategory }: { initialCategory?: string }) {
   const [products, setProducts] = useState<Product[]>([])
-  const [categories, setCategories] = useState<HomepageCategory[]>([])
+  const [productCategories, setProductCategories] = useState<HomepageCategory[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
-  const [selectedCategory, setSelectedCategory] = useState('Fish Butchery')
+  const [selectedProductIds, setSelectedProductIds] = useState<number[]>([])
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false)
+  const [deleteConfirmed, setDeleteConfirmed] = useState(false)
+  const [bulkDeleting, setBulkDeleting] = useState(false)
+  const [bulkDeleteMessage, setBulkDeleteMessage] = useState('')
+  const [selectedCategory, setSelectedCategory] = useState(initialCategory || 'All Products')
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<Product | null>(null)
-  const [form, setForm] = useState({
+const [form, setForm] = useState<ProductManagementForm>({
     name: '',
     description: '',
     specifications: '',
-    category: 'Fish Butchery',
+    category: APPROVED_PRODUCT_CATEGORIES[0],
+    category_id: '',
     selling_price: '',
     discount_price: '',
-    unit: 'per kg',
+    unit: 'kg',
     image_url: '',
     stock_quantity: '0',
     minimum_stock: '0',
@@ -1506,26 +1737,56 @@ function ProductsSection() {
     featured: false,
     status: 'Active',
     sku: '',
+    specification_options: ['Spicy', 'Non-Spicy'] as string[],
+    selected_specifications: [] as string[],
     serving_sizes: [] as string[],
-    custom_category: '',
+    custom_specification: '',
   })
+  const [selectedImage, setSelectedImage] = useState<File | null>(null)
+  const [selectedImagePreview, setSelectedImagePreview] = useState('')
+  const [savingProduct, setSavingProduct] = useState(false)
+  const productRequestKey = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!selectedImage) {
+      setSelectedImagePreview('')
+      return
+    }
+    const preview = URL.createObjectURL(selectedImage)
+    setSelectedImagePreview(preview)
+    return () => URL.revokeObjectURL(preview)
+  }, [selectedImage])
 
   const load = async () => {
     const token = localStorage.getItem('pazuri-admin-token')
     if (!token) throw new Error('Administrator session is missing.')
     const headers = { Authorization: `Bearer ${token}` }
-    const [productRes, categoryRes] = await Promise.all([
+    const [productRes, categoryPayload] = await Promise.all([
       fetch(apiUrl('admin/products'), { headers }),
-      fetch(apiUrl('admin/categories'), { headers }),
+      adminApi.categories.list(token),
     ])
-    const [productPayload, categoryPayload] = await Promise.all([
-      productRes.json().catch(() => ({})),
-      categoryRes.json().catch(() => ({})),
-    ])
+    const productPayload = await productRes.json().catch(() => ({}))
     if (!productRes.ok) throw new Error(productPayload.error || 'Unable to load products.')
-    if (!categoryRes.ok) throw new Error(categoryPayload.error || 'Unable to load categories.')
+    const allowedNames = new Set<string>(APPROVED_PRODUCT_CATEGORIES)
+    const availableCategories = (Array.isArray(categoryPayload.categories) ? categoryPayload.categories : [])
+      .filter((category) => category.is_active && allowedNames.has(normalizeCategoryName(category.name)))
+    setProductCategories(availableCategories)
+    setForm((current) => {
+      const preferredName = initialCategory || current.category
+      const selectedCategory = availableCategories.find((category) => normalizeCategoryName(category.name) === normalizeCategoryName(preferredName))
+        || availableCategories.find((category) => String(category.id) === current.category_id)
+        || availableCategories.find((category) => normalizeCategoryName(category.name) === normalizeCategoryName(current.category))
+        || availableCategories[0]
+      return selectedCategory
+        ? {
+            ...current,
+            category: normalizeCategoryName(selectedCategory.name),
+            category_id: String(selectedCategory.id),
+          }
+        : { ...current, category: '', category_id: '' }
+    })
+    if (initialCategory) setSelectedCategory(initialCategory)
     setProducts(Array.isArray(productPayload.products) ? productPayload.products : [])
-    setCategories(Array.isArray(categoryPayload.categories) ? categoryPayload.categories : [])
     setError('')
   }
 
@@ -1533,18 +1794,21 @@ function ProductsSection() {
     load()
       .catch((loadError: unknown) => setError(loadError instanceof Error ? loadError.message : 'Unable to load product data.'))
       .finally(() => setLoading(false))
-  }, [])
+  }, [initialCategory])
 
-  const reset = () => {
+const reset = () => {
     setEditing(null)
+      setSelectedImage(null)
+      productRequestKey.current = null
     setForm({
       name: '',
       description: '',
       specifications: '',
-      category: categories[0]?.name || 'Fish Butchery',
+      category: productCategories[0] ? normalizeCategoryName(productCategories[0].name) : '',
+      category_id: productCategories[0] ? String(productCategories[0].id) : '',
       selling_price: '',
       discount_price: '',
-      unit: 'per kg',
+      unit: 'kg',
       image_url: '',
       stock_quantity: '0',
       minimum_stock: '0',
@@ -1552,12 +1816,49 @@ function ProductsSection() {
       featured: false,
       status: 'Active',
       sku: '',
-      serving_sizes: [],
-      custom_category: '',
+      specification_options: ['Spicy', 'Non-Spicy'] as string[],
+      selected_specifications: [] as string[],
+      serving_sizes: [] as string[],
+      custom_specification: '',
     })
-  }
+    const token = localStorage.getItem('pazuri-admin-token')
+    if (token) {
+      void adminApi.products.nextSku(token).then((result) => {
+        setForm((current) => ({ ...current, sku: result.sku }))
+      }).catch(() => undefined)
+    }
+}
 
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
+const handleProductImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  const extension = file.name.split('.').pop()?.toLowerCase()
+  const allowedTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp']
+  if (!['jpg', 'jpeg', 'png', 'webp'].includes(extension || '') ||
+      (file.type !== '' && !allowedTypes.includes(file.type))) {
+    setError('Please select a JPG, PNG, or WebP image.')
+    return
+  }
+  if (file.size === 0) {
+    setError('The selected image is empty.')
+    return
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    setError('Image must be 5 MB or smaller.')
+    return
+  }
+  setError('')
+  setSelectedImage(file)
+  setForm((current) => ({ ...current, image_url: '' }))
+}
+
+const removeProductImage = () => {
+  setSelectedImage(null)
+  setForm((current) => ({ ...current, image_url: '' }))
+}
+
+const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setError('')
     const token = localStorage.getItem('pazuri-admin-token')
@@ -1565,38 +1866,59 @@ function ProductsSection() {
       setError('Administrator session is missing.')
       return
     }
-    let category = form.category
+    if (!editing && !selectedImage) {
+      setError('Please upload a product image before creating the product.')
+      return
+    }
+    setSavingProduct(true)
+    const category = form.category
     try {
-      if (category === 'Other') {
-        category = form.custom_category.trim()
-        if (!category) throw new Error('Enter a custom category name.')
-        const categoryResponse = await fetch(apiUrl('admin/categories'), {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: category, is_active: true, show_on_homepage: true, display_order: categories.length }),
-        })
-        const categoryPayload = await categoryResponse.json().catch(() => ({}))
-        if (!categoryResponse.ok) throw new Error(categoryPayload.error || 'Unable to create the custom category.')
-      }
-      const payload = {
-        ...form,
+      const payload: Record<string, unknown> = {
+        name: form.name,
+        description: form.description,
+        selected_specifications: form.selected_specifications,
+        serving_sizes: form.serving_sizes,
         category,
+        category_id: Number(form.category_id),
         selling_price: Number(form.selling_price),
+        discount_price: form.discount_price === '' ? null : Number(form.discount_price),
+        unit: form.unit,
+        image_url: form.image_url,
         stock_quantity: Number(form.stock_quantity),
         minimum_stock: Number(form.minimum_stock),
+        is_available: form.is_available,
+        featured: form.featured,
+        status: form.status as NonNullable<Product['status']>,
+        sku: form.sku,
       }
-
-      const response = await fetch(apiUrl(editing ? `products/${editing.id}` : 'products'), {
-        method: editing ? 'PUT' : 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      const responsePayload = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(responsePayload.error || 'Unable to save product.')
+      if (selectedImage) {
+        const formData = new FormData()
+        Object.entries(payload).forEach(([key, value]) => {
+          if (key === 'image_url') return
+          formData.append(key, value == null ? '' : Array.isArray(value) ? JSON.stringify(value) : String(value))
+        })
+        formData.append('image', selectedImage)
+        if (!editing) {
+          productRequestKey.current ||= globalThis.crypto?.randomUUID?.()
+            || `product-${Date.now()}-${Math.random().toString(16).slice(2)}`
+          formData.append('idempotency_key', productRequestKey.current)
+        }
+        const result = editing
+          ? await adminApi.products.update(token, editing.id, formData)
+          : await adminApi.products.create(token, formData)
+        if (!result.product?.image_url) throw new Error('The server did not save the product image.')
+      } else if (editing) {
+        const result = await adminApi.products.update(token, editing.id, payload)
+        if (!result.product) throw new Error('The server did not return the saved product.')
+      } else {
+        throw new Error('Please upload a product image before creating the product.')
+      }
       reset()
       await load()
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : 'Unable to save product.')
+    } finally {
+      setSavingProduct(false)
     }
   }
 
@@ -1609,9 +1931,7 @@ function ProductsSection() {
       return
     }
     try {
-      const response = await fetch(apiUrl(`products/${productId}`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
-      const payload = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(payload.error || 'Unable to delete product.')
+      await adminApi.products.delete(token, productId)
       await load()
     } catch (removeError) {
       setError(removeError instanceof Error ? removeError.message : 'Unable to delete product.')
@@ -1625,9 +1945,120 @@ function ProductsSection() {
     }))
   }
 
+  const selectedCategoryRecord = productCategories.find(
+    (category) => normalizeCategoryName(category.name) === selectedCategory,
+  )
   const filteredProducts = products
-    .filter((product) => product.category === selectedCategory)
+    .filter((product) => selectedCategory === 'All Products' || (
+      selectedCategoryRecord?.id && product.category_id != null
+        ? product.category_id === selectedCategoryRecord.id
+        : normalizeCategoryName(product.category) === selectedCategory
+    ))
     .filter((product) => `${product.name} ${product.description}`.toLowerCase().includes(search.toLowerCase()))
+  const filteredIds = filteredProducts.map((product) => product.id)
+  const allFilteredSelected = filteredIds.length > 0 && filteredIds.every((id) => selectedProductIds.includes(id))
+
+  const toggleProductSelection = (productId: number) => {
+    setSelectedProductIds((current) => current.includes(productId)
+      ? current.filter((id) => id !== productId)
+      : [...current, productId])
+  }
+
+  const toggleSelectAllVisible = () => {
+    setSelectedProductIds((current) => allFilteredSelected
+      ? current.filter((id) => !filteredIds.includes(id))
+      : Array.from(new Set([...current, ...filteredIds])))
+  }
+
+  const closeDeleteDialog = () => {
+    if (bulkDeleting) return
+    setDeleteDialogOpen(false)
+    setDeleteConfirmed(false)
+  }
+
+  const deleteSelectedProducts = async () => {
+    if (bulkDeleting || !deleteConfirmed || selectedProductIds.length === 0) return
+    setBulkDeleting(true)
+    setBulkDeleteMessage('')
+    setError('')
+    const token = localStorage.getItem('pazuri-admin-token')
+    if (!token) {
+      setError('Administrator session is missing.')
+      setBulkDeleting(false)
+      return
+    }
+    const requestedIds = Array.from(new Set(selectedProductIds))
+    const deletedIds = new Set<number>()
+    const alreadyAbsentIds = new Set<number>()
+    const resolvedIds = new Set<number>()
+    try {
+      for (const batch of chunkProductIds(requestedIds)) {
+        const result = await adminApi.products.bulkDelete(token, batch, 'DELETE PRODUCTS PERMANENTLY')
+        const confirmedBatchIds = new Set(result.deleted_ids.filter((id) => batch.includes(id)))
+        if (confirmedBatchIds.size !== result.deleted_ids.length) {
+          throw new Error('The server returned duplicate or unexpected product IDs. This batch was not accepted as complete.')
+        }
+        confirmedBatchIds.forEach((id) => deletedIds.add(id))
+        confirmedBatchIds.forEach((id) => resolvedIds.add(id))
+
+        const reportedSkipped = new Set((result.skipped_ids || []).filter((id) => batch.includes(id)))
+        const reportedFailures = result.failed || []
+        const confirmedAbsentIds = new Set(
+          [...reportedSkipped].filter((id) =>
+            reportedFailures.some((failure) => failure.id === id && failure.reason === 'Product does not exist.'),
+          ),
+        )
+        confirmedAbsentIds.forEach((id) => alreadyAbsentIds.add(id))
+        confirmedAbsentIds.forEach((id) => resolvedIds.add(id))
+
+        const unconfirmedIds = batch.filter((id) => !resolvedIds.has(id))
+        const unexplainedFailures = reportedFailures.filter((failure) =>
+          batch.includes(failure.id) && !confirmedAbsentIds.has(failure.id),
+        )
+        if (unconfirmedIds.length > 0 || unexplainedFailures.length > 0 || reportedFailures.some((failure) => !batch.includes(failure.id))) {
+          const remainingIds = requestedIds.filter((id) => !resolvedIds.has(id))
+          setSelectedProductIds(remainingIds)
+          setBulkDeleteMessage(
+            `${deletedIds.size} product${deletedIds.size === 1 ? '' : 's'} deleted; ${alreadyAbsentIds.size} already absent; ${remainingIds.length} remain selected.`,
+          )
+          throw new Error(
+            unexplainedFailures[0]?.reason
+              || 'The server did not confirm every selected product as deleted or already absent. The remaining selection is preserved.',
+          )
+        }
+        if (result.deleted_count !== confirmedBatchIds.size || result.deleted_ids.length !== confirmedBatchIds.size) {
+          const remainingIds = requestedIds.filter((id) => !resolvedIds.has(id))
+          setSelectedProductIds(remainingIds)
+          throw new Error('The server returned an inconsistent deletion result. Products not confirmed as deleted remain selected.')
+        }
+      }
+      if (resolvedIds.size !== requestedIds.length) {
+        const remainingIds = requestedIds.filter((id) => !resolvedIds.has(id))
+        setSelectedProductIds(remainingIds)
+        throw new Error('Some products were not confirmed as deleted. The remaining selection is preserved.')
+      }
+      setSelectedProductIds([])
+      setDeleteDialogOpen(false)
+      setDeleteConfirmed(false)
+      setBulkDeleteMessage(
+        `${deletedIds.size} product${deletedIds.size === 1 ? '' : 's'} permanently deleted${alreadyAbsentIds.size ? `; ${alreadyAbsentIds.size} already absent` : ''}.`,
+      )
+      await load()
+    } catch (deleteError) {
+      setDeleteDialogOpen(false)
+      setDeleteConfirmed(false)
+      setSelectedProductIds(requestedIds.filter((id) => !resolvedIds.has(id)))
+      if (resolvedIds.size > 0 && !requestedIds.every((id) => resolvedIds.has(id))) {
+        const remainingCount = requestedIds.length - resolvedIds.size
+        setBulkDeleteMessage(
+          `${deletedIds.size} product${deletedIds.size === 1 ? '' : 's'} deleted; ${alreadyAbsentIds.size} already absent; ${remainingCount} remain selected.`,
+        )
+      }
+      setError(deleteError instanceof Error ? deleteError.message : 'Unable to delete selected products.')
+    } finally {
+      setBulkDeleting(false)
+    }
+  }
 
   return (
     <div className="section">
@@ -1638,41 +2069,39 @@ function ProductsSection() {
           <p className="page-subtitle">Manage your product catalog, inventory, and pricing</p>
         </div>
         <div className="page-header-actions">
-          <button className="btn btn-primary" onClick={() => {
-            setEditing(null)
-            setForm({
-              name: '',
-              description: '',
-              specifications: '',
-              category: categories[0]?.name || 'Fish Butchery',
-              selling_price: '',
-              discount_price: '',
-              unit: 'per kg',
-              image_url: '',
-              stock_quantity: '0',
-              minimum_stock: '0',
-              is_available: true,
-              featured: false,
-              status: 'Active',
-              sku: '',
-              serving_sizes: [],
-              custom_category: '',
-            })
-            setEditing(null)
-          }}>
+          <button className="btn btn-primary" onClick={reset}>
             <Plus size={18} />
             Add Product
           </button>
         </div>
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
+      {bulkDeleteMessage && <p className="text-success" role="status">{bulkDeleteMessage}</p>}
       {loading && <p role="status">Loading products…</p>}
+
+      {selectedProductIds.length > 0 && (
+        <div className="admin-bulk-toolbar" role="toolbar" aria-label="Selected product actions">
+          <span>{selectedProductIds.length} product{selectedProductIds.length === 1 ? '' : 's'} selected</span>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedProductIds([])}>Clear Selection</button>
+          <button
+            type="button"
+            className="btn btn-error btn-sm"
+            disabled={bulkDeleting}
+            onClick={() => {
+              setDeleteConfirmed(false)
+              setDeleteDialogOpen(true)
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      )}
 
       <div className="dashboard-card" style={{ marginBottom: 'var(--space-6)' }}>
         <div className="flex flex-wrap gap-4 items-center" style={{ padding: 'var(--space-5) var(--space-6)', borderBottom: '1px solid var(--color-border-light)' }}>
           <h3 className="text-lg font-medium">Product Categories</h3>
-          <div className="shop-category-nav" aria-label="Product categories" style={{ flex: 1 }}>
-            {['Fish Butchery', 'Combos', 'Drinks', 'Kitchen', 'Other', ...categories.filter((c) => !['Fish Butchery', 'Combos', 'Drinks', 'Kitchen', 'Other'].includes(c.name)).map((c) => c.name)].map((categoryName) => (
+          <div className="shop-category-nav" role="tablist" aria-label="Product categories" style={{ flex: 1 }}>
+            {['All Products', ...Array.from(new Set(productCategories.map((category) => normalizeCategoryName(category.name))))].map((categoryName) => (
               <button
                 key={categoryName}
                 type="button"
@@ -1709,28 +2138,127 @@ function ProductsSection() {
             <input type="text" className="form-input form-input-md" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
           </div>
           <div className="form-group">
-            <label className="form-label">Category *</label>
-            <select className="form-select form-input-md" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
-              {categories.map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}
+            <label className="form-label" htmlFor="product-category">Category *</label>
+            <select
+              id="product-category"
+              className="form-select form-input-md"
+              value={form.category_id}
+              onChange={(event) => {
+                const selectedCategory = productCategories.find((category) => String(category.id) === event.target.value)
+                setForm({
+                  ...form,
+                  category: selectedCategory ? normalizeCategoryName(selectedCategory.name) : '',
+                  category_id: event.target.value,
+                })
+              }}
+              required
+            >
+              {productCategories.map((category) => <option key={category.id} value={category.id}>{normalizeCategoryName(category.name)}</option>)}
             </select>
           </div>
-          {form.category === 'Other' && (
-            <div className="form-group">
-              <label className="form-label">Custom Category Name *</label>
-              <input type="text" className="form-input form-input-md" value={form.custom_category} onChange={(e) => setForm({ ...form, custom_category: e.target.value })} required />
-            </div>
-          )}
           <div className="form-group md:col-span-2">
             <label className="form-label">Description *</label>
             <textarea rows={3} className="form-textarea" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} required />
           </div>
           <div className="form-group md:col-span-2">
             <label className="form-label">Specifications</label>
-            <textarea rows={2} className="form-textarea" value={form.specifications} onChange={(e) => setForm({ ...form, specifications: e.target.value })} />
+            <div className="product-specification-options">
+              {form.specification_options.map((specification) => (
+                <label className="product-specification-option" key={specification}>
+                  <input
+                    type="checkbox"
+                    checked={form.selected_specifications.includes(specification)}
+                    onChange={(event) => setForm((current) => ({
+                      ...current,
+                      selected_specifications: event.target.checked
+                        ? [...current.selected_specifications, specification]
+                        : current.selected_specifications.filter((item) => item !== specification),
+                    }))}
+                  />
+                  <span>{specification}</span>
+                  <button
+                    type="button"
+                    className="product-specification-remove"
+                    aria-label={`Remove ${specification}`}
+                    onClick={() => setForm((current) => ({
+                      ...current,
+                      specification_options: current.specification_options.filter((item) => item !== specification),
+                      selected_specifications: current.selected_specifications.filter((item) => item !== specification),
+                    }))}
+                  >
+                    ×
+                  </button>
+                </label>
+              ))}
+            </div>
+            <div className="product-specification-add">
+              <input
+                type="text"
+                className="form-input form-input-md"
+                value={form.custom_specification}
+                placeholder="Add a specification"
+                onChange={(event) => setForm((current) => ({ ...current, custom_specification: event.target.value }))}
+              />
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  const value = form.custom_specification.trim()
+                  if (!value) return
+                  setForm((current) => ({
+                    ...current,
+                    specification_options: current.specification_options.includes(value)
+                      ? current.specification_options
+                      : [...current.specification_options, value],
+                    selected_specifications: current.selected_specifications.includes(value)
+                      ? current.selected_specifications
+                      : [...current.selected_specifications, value],
+                    custom_specification: '',
+                  }))
+                }}
+              >
+                Add
+              </button>
+            </div>
           </div>
+          {normalizeCategoryName(form.category) === 'Cooked Fish & Kraft Kitchen' && (
+            <fieldset className="form-group md:col-span-2">
+              <legend className="form-label">Serving sizes</legend>
+              <div className="product-specification-options">
+                {KITCHEN_SERVING_SIZE_OPTIONS.map((servingSize) => (
+                  <label className="product-specification-option" key={servingSize}>
+                    <input
+                      type="checkbox"
+                      checked={form.serving_sizes.includes(servingSize)}
+                      onChange={(event) => setForm((current) => {
+                        const unrecognized = current.serving_sizes.filter(
+                          (value) => !KITCHEN_SERVING_SIZE_OPTIONS.some((option) => option === value),
+                        )
+                        const recognized = current.serving_sizes.filter(
+                          (value) => KITCHEN_SERVING_SIZE_OPTIONS.some((option) => option === value),
+                        )
+                        return {
+                          ...current,
+                          serving_sizes: [
+                            ...unrecognized,
+                            ...(
+                              event.target.checked
+                                ? [...recognized, servingSize]
+                                : recognized.filter((value) => value !== servingSize)
+                            ),
+                          ],
+                        }
+                      })}
+                    />
+                    <span>{servingSize}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          )}
           <div className="form-group">
             <label className="form-label">SKU</label>
-            <input type="text" className="form-input form-input-md" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
+            <input type="text" className="form-input form-input-md" value={form.sku} readOnly={!editing} />
           </div>
           <div className="form-group">
             <label className="form-label">Price (KSh) *</label>
@@ -1742,21 +2270,34 @@ function ProductsSection() {
           </div>
           <div className="form-group">
             <label className="form-label">Unit *</label>
-            <input type="text" className="form-input form-input-md" value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} required />
+            <select className="form-select form-input-md" value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })} required>
+              <option value="kg">Kilograms (kg)</option>
+              <option value="pcs">Pieces (pcs)</option>
+              <option value="ml">Milliliters (ml)</option>
+            </select>
           </div>
           <div className="form-group md:col-span-2">
-            <label className="form-label">Product Image</label>
-            <div className="flex gap-2 flex-wrap">
-              {form.image_url && <img src={localImage(form.image_url)} alt="Preview" className="h-32 w-auto object-cover rounded-lg" />}
+            <label className="form-label">Product Image *</label>
+            <div className="flex gap-3 flex-wrap items-center">
+              {(selectedImagePreview || form.image_url) && (
+                <div className="relative">
+                  <img src={selectedImagePreview || localImage(form.image_url)} alt="Product image preview" className="h-24 w-24 object-cover rounded-lg border border-color-border" />
+                  <button type="button" className="absolute top-1 right-1 btn btn-error btn-xs" aria-label="Remove image" onClick={removeProductImage} title="Remove image">×</button>
+                </div>
+              )}
               <label className="btn btn-secondary">
                 <Upload size={18} />
-                Upload Image
-                <input type="file" accept="image/*" className="sr-only" onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (file) void uploadAdminImage(file).then((url) => setForm((current) => ({ ...current, image_url: url }))).catch((error) => window.alert(error instanceof Error ? error.message : 'Upload failed'))
-                }} />
+                {selectedImagePreview || form.image_url ? 'Change Image' : 'Upload Image'}
+                <input type="file" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" className="sr-only" onChange={handleProductImageUpload} disabled={savingProduct} />
               </label>
+              {savingProduct && (
+                <div className="flex flex-col gap-1" role="status" aria-live="polite">
+                  <progress aria-label="Uploading product image" />
+                  <span className="text-xs text-tertiary">{selectedImage ? 'Uploading image and saving product…' : 'Saving product…'}</span>
+                </div>
+              )}
             </div>
+            <p className="form-hint">JPG, PNG, or WebP up to 5 MB. The image uploads when you save the product.</p>
           </div>
           <div className="form-group">
             <label className="form-label">Stock Quantity</label>
@@ -1788,15 +2329,9 @@ function ProductsSection() {
               <option value="yes">Yes</option>
             </select>
           </div>
-          {form.category === 'Kitchen' && (
-            <div className="form-group md:col-span-2">
-              <label className="form-label">Serving Sizes (one per line)</label>
-              <textarea rows={4} className="form-textarea" value={String(form.serving_sizes || []).join('\n')} onChange={handleServingSizesChange} />
-            </div>
-          )}
-          <div className="form-group md:col-span-2 flex justify-end gap-3 pt-4 border-t">
+<div className="form-group md:col-span-2 flex justify-end gap-3 pt-4 border-t">
             {editing && <button type="button" className="btn btn-secondary" onClick={reset}>Cancel</button>}
-            <button type="submit" className="btn btn-primary">{editing ? 'Save Product' : 'Create Product'}</button>
+            <button type="submit" className="btn btn-primary" disabled={savingProduct}>{savingProduct ? 'Saving…' : editing ? 'Save Product' : 'Create Product'}</button>
           </div>
         </form>
       </div>
@@ -1814,6 +2349,14 @@ function ProductsSection() {
             <table className="admin-table">
               <thead>
                 <tr className="table-header">
+                  <th className="table-th">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all visible products"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAllVisible}
+                    />
+                  </th>
                   <th className="table-th">Image</th>
                   <th className="table-th">Name</th>
                   <th className="table-th">Category</th>
@@ -1827,15 +2370,23 @@ function ProductsSection() {
                 {filteredProducts.map((product) => (
                   <tr key={product.id} className="table-row table-row-hover">
                     <td className="table-td">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${product.name}`}
+                        checked={selectedProductIds.includes(product.id)}
+                        onChange={() => toggleProductSelection(product.id)}
+                      />
+                    </td>
+                    <td className="table-td">
                       <img src={localImage(product.image_url || product.image)} alt="" width="60" height="60" className="rounded-lg object-cover" />
                     </td>
                     <td className="table-td"><span className="font-medium">{product.name}</span></td>
                     <td className="table-td"><span className="badge badge-primary">{product.category}</span></td>
                     <td className="table-td numeric">{formatKsh(Number(product.selling_price || product.price || 0))}</td>
                     <td className="table-td">
-                      <span className={product.stock_quantity <= (product.minimum_stock || 0) && product.is_available ? 'text-warning font-medium' : ''}>
-                        {product.stock_quantity}
-                        {product.stock_quantity <= (product.minimum_stock || 0) && product.is_available && <span className="badge badge-warning ml-1">Low</span>}
+                      <span className={Number(product.stock_quantity ?? 0) <= (product.minimum_stock || 0) && product.is_available ? 'text-warning font-medium' : ''}>
+                        {product.stock_quantity ?? 0}
+                        {Number(product.stock_quantity ?? 0) <= (product.minimum_stock || 0) && product.is_available && <span className="badge badge-warning ml-1">Low</span>}
                       </span>
                     </td>
                     <td className="table-td">
@@ -1844,15 +2395,27 @@ function ProductsSection() {
                     <td className="table-td">
                       <div className="table-actions">
                         <button className="table-action-btn" onClick={() => {
+                          setSelectedImage(null)
+                          productRequestKey.current = null
                           setEditing(product)
+                          const selectedSpecifications = product.specifications
+                            ? product.specifications.split(',').map((item) => item.trim()).filter(Boolean)
+                            : []
+                          const normalizedUnit = ({ 'per kg': 'kg', kilograms: 'kg', kilogram: 'kg', pieces: 'pcs', piece: 'pcs', milliliters: 'ml', milliliter: 'ml' } as Record<string, string>)[String(product.unit || '').toLowerCase()]
+                            || (['kg', 'pcs', 'ml'].includes(String(product.unit || '').toLowerCase()) ? String(product.unit).toLowerCase() : 'pcs')
                           setForm({
                             name: product.name,
                             description: product.description,
                             specifications: product.specifications || '',
-                            category: product.category,
+                            category: normalizeCategoryName(product.category),
+                            category_id: String(
+                              product.category_id
+                              ?? productCategories.find((category) => normalizeCategoryName(category.name) === normalizeCategoryName(product.category))?.id
+                              ?? '',
+                            ),
                             selling_price: String(product.selling_price || product.price || 0),
                             discount_price: product.discount_price == null ? '' : String(product.discount_price),
-                            unit: product.unit,
+                            unit: normalizedUnit,
                             image_url: product.image_url || '',
                             stock_quantity: String(product.stock_quantity || 0),
                             minimum_stock: String(product.minimum_stock || 0),
@@ -1860,8 +2423,10 @@ function ProductsSection() {
                             featured: product.featured === true,
                             status: product.status || 'Active',
                             sku: product.sku || '',
+                            specification_options: Array.from(new Set(['Spicy', 'Non-Spicy', ...selectedSpecifications])),
+                            selected_specifications: selectedSpecifications,
                             serving_sizes: product.serving_sizes || [],
-                            custom_category: '',
+                            custom_specification: '',
                           })
                         }}>
                           <Edit size={16} />
@@ -1878,44 +2443,174 @@ function ProductsSection() {
           </div>
         )}
       </div>
+      {deleteDialogOpen && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="bulk-delete-title" onClick={closeDeleteDialog}>
+          <div className="modal max-w-md" role="alertdialog" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-header">
+              <h3 id="bulk-delete-title" className="modal-title">Delete {selectedProductIds.length} selected products?</h3>
+            </div>
+            <div className="modal-body">
+              <p className="modal-message">This permanently removes the selected products and queues associated media cleanup.</p>
+              <label className="flex items-center gap-2" style={{ marginTop: '16px' }}>
+                <input
+                  type="checkbox"
+                  aria-label="I confirm I want to permanently delete these products"
+                  checked={deleteConfirmed}
+                  onChange={(event) => setDeleteConfirmed(event.target.checked)}
+                />
+                I confirm I want to permanently delete these products
+              </label>
+              <div className="flex justify-end gap-3" style={{ marginTop: '20px' }}>
+                <button type="button" className="btn btn-secondary" onClick={closeDeleteDialog} disabled={bulkDeleting}>Cancel</button>
+                <button
+                  type="button"
+                  className="btn btn-error admin-bulk-action-confirm"
+                  disabled={!deleteConfirmed || bulkDeleting}
+                  onClick={() => void deleteSelectedProducts()}
+                >
+                  {bulkDeleting ? 'Deleting…' : 'Delete'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
 function OrdersSection() {
+  const location = useLocation()
+  const requestedOrder = new URLSearchParams(location.search).get('order') || ''
   const [orders, setOrders] = useState<any[]>([])
+  const [newOrdersCount, setNewOrdersCount] = useState(0)
   const [status, setStatus] = useState('')
+  const [orderSearch, setOrderSearch] = useState(requestedOrder)
   const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
+  const [paymentOrder, setPaymentOrder] = useState<any | null>(null)
+  const [paymentSubmitting, setPaymentSubmitting] = useState(false)
+  const [paymentError, setPaymentError] = useState('')
+  const [paymentForm, setPaymentForm] = useState({
+    payment_method: 'M-Pesa',
+    payment_reference: '',
+    amount: '',
+    note: '',
+    confirm_receipt: false,
+  })
+  const lastSeenOrderId = useRef<number | null>(null)
 
-  const load = async () => {
+  const load = useCallback(async () => {
     const token = localStorage.getItem('pazuri-admin-token')
     if (!token) return
     setLoading(true)
+    setError('')
     try {
       const res = await fetch(apiUrl('orders'), { headers: { Authorization: `Bearer ${token}` } })
       const payload = await res.json()
-      setOrders(Array.isArray(payload.orders) ? payload.orders : [])
-    } catch {
-      setOrders([])
+      if (!res.ok) throw new Error(payload.error || 'Unable to load orders.')
+      const nextOrders = Array.isArray(payload.orders) ? payload.orders : []
+      const newestId = nextOrders.reduce((max: number, order: any) => Math.max(max, Number(order.id) || 0), 0)
+      if (lastSeenOrderId.current === null) {
+        lastSeenOrderId.current = newestId
+      } else if (newestId > lastSeenOrderId.current) {
+        const newCount = nextOrders.filter((order: any) => Number(order.id) > lastSeenOrderId.current!).length
+        setNewOrdersCount((count) => count + newCount)
+        lastSeenOrderId.current = newestId
+      }
+      setOrders(nextOrders)
+    } catch (loadError) {
+      setError(loadError instanceof Error ? loadError.message : 'Unable to load orders.')
     } finally {
       setLoading(false)
     }
-  }
+  }, [])
 
-  useEffect(() => { load() }, [])
+  const checkForNewOrders = useCallback(async () => {
+    if (lastSeenOrderId.current === null) {
+      await load()
+      return
+    }
+    const token = localStorage.getItem('pazuri-admin-token')
+    if (!token) return
+    try {
+      const response = await fetch(
+        apiUrl(`orders/latest?after_id=${lastSeenOrderId.current}`),
+        { headers: { Authorization: `Bearer ${token}` } },
+      )
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.error || 'Unable to check for new orders.')
+      if (Number(payload.newOrdersCount) > 0) await load()
+    } catch (pollError) {
+      setError(pollError instanceof Error ? pollError.message : 'Unable to check for new orders.')
+    }
+  }, [load])
+
+  useEffect(() => {
+    void load()
+    const refreshTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void checkForNewOrders()
+    }, 10_000)
+    return () => window.clearInterval(refreshTimer)
+  }, [checkForNewOrders, load])
 
   const updateStatus = async (orderId: number, nextStatus: string) => {
     const token = localStorage.getItem('pazuri-admin-token')
-    await fetch(apiUrl(`admin/orders/${orderId}/status`), {
-      method: 'PUT',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: nextStatus }),
-    })
-    load()
+    if (!token) return setError('Administrator session is missing.')
+    setError('')
+    try {
+      const response = await fetch(apiUrl(`admin/orders/${orderId}/status`), {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: nextStatus }),
+      })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.error || 'Unable to update order status.')
+      await load()
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : 'Unable to update order status.')
+    }
   }
 
-  const statusOptions = ['PENDING_CONFIRMATION', 'PROCESSING', 'READY', 'DISPATCHED', 'COMPLETED', 'CANCELLED']
-  const visible = status ? orders.filter((order) => order.order_status === status) : orders
+  const statusOptions = ['PENDING_CONFIRMATION', 'ACCEPTED', 'PROCESSING', 'PREPARING', 'READY', 'DISPATCHED', 'OUT_FOR_DELIVERY', 'DELIVERED', 'COMPLETED', 'CANCELLED']
+  const visible = orders.filter((order) => (
+    (!status || order.order_status === status)
+    && (!orderSearch || String(order.order_number).toLowerCase().includes(orderSearch.toLowerCase()))
+  ))
+  const startPaymentVerification = (order: any) => {
+    setPaymentOrder(order)
+    setPaymentError('')
+    setPaymentForm({
+      payment_method: 'M-Pesa',
+      payment_reference: '',
+      amount: String(order.amount_due ?? order.total ?? ''),
+      note: '',
+      confirm_receipt: false,
+    })
+  }
+  const submitPaymentVerification = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!paymentOrder || paymentSubmitting) return
+    const token = localStorage.getItem('pazuri-admin-token')
+    if (!token) return setPaymentError('Administrator session is missing.')
+    setPaymentSubmitting(true)
+    setPaymentError('')
+    try {
+      const response = await fetch(apiUrl(`admin/orders/${paymentOrder.id}/payments/verify`), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(paymentForm),
+      })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.error || 'Unable to verify payment.')
+      setPaymentOrder(null)
+      await load()
+    } catch (submitError) {
+      setPaymentError(submitError instanceof Error ? submitError.message : 'Unable to verify payment.')
+    } finally {
+      setPaymentSubmitting(false)
+    }
+  }
 
   return (
     <div className="section">
@@ -1926,13 +2621,29 @@ function OrdersSection() {
           <p className="page-subtitle">View, track, and manage customer orders</p>
         </div>
         <div className="page-header-actions">
+          <input
+            type="search"
+            className="form-input form-input-md"
+            aria-label="Search order number"
+            placeholder="Search order number"
+            value={orderSearch}
+            onChange={(event) => setOrderSearch(event.target.value)}
+          />
           <select className="form-select form-input-md" value={status} onChange={(e) => setStatus(e.target.value)} style={{ minWidth: '200px' }}>
             <option value="">All Statuses</option>
             {statusOptions.map((item) => <option key={item} value={item}>{item}</option>)}
           </select>
+          <button className="btn btn-secondary" type="button" onClick={() => {
+            setNewOrdersCount(0)
+            void load()
+          }} disabled={loading}>
+            <RotateCcw size={16} /> {loading ? 'Updating…' : 'Refresh orders'}
+          </button>
+          {newOrdersCount > 0 ? <span className="badge badge-warning" role="status">{newOrdersCount} new order{newOrdersCount === 1 ? '' : 's'}</span> : null}
         </div>
       </div>
 
+      {error ? <p className="overview-error" role="alert">{error}</p> : null}
       {loading ? (
         <div className="loading-state">Loading orders…</div>
       ) : visible.length === 0 ? (
@@ -1948,23 +2659,45 @@ function OrdersSection() {
                   <th className="table-th">Reference</th>
                   <th className="table-th">Customer</th>
                   <th className="table-th">Contact</th>
+                  <th className="table-th">Building / Location Details</th>
+                  <th className="table-th">Products</th>
                   <th className="table-th">Total</th>
                   <th className="table-th">Payment</th>
                   <th className="table-th">Status</th>
+                  <th className="table-th">Payment approval</th>
+                  <th className="table-th">Order date</th>
                   <th className="table-th">Action</th>
                 </tr>
               </thead>
               <tbody>
                 {visible.map((order) => (
-                  <tr key={order.id} className="table-row table-row-hover">
+                  <tr key={order.id} className="table-row table-row-hover" data-order-number={order.order_number}>
                     <td className="table-td"><code className="text-sm">{order.order_number}</code></td>
                     <td className="table-td"><span className="font-medium">{order.customer_name}</span></td>
-                    <td className="table-td phone-number">{formatKenyanPhone(order.customer_phone)}</td>
+                    <td className="table-td phone-number">
+                      <span>{formatKenyanPhone(order.customer_phone)}</span>
+                      <div className="admin-order-contact-actions">
+                        <a href={`tel:${normalizeKenyanPhone(order.customer_phone) || order.customer_phone}`} aria-label={`Call ${order.customer_name}`}><Phone size={14} /> Call</a>
+                        <a href={`https://wa.me/${(normalizeKenyanPhone(order.customer_phone) || '').replace('+', '')}`} target="_blank" rel="noopener noreferrer" aria-label={`WhatsApp ${order.customer_name}`}><MessageCircle size={14} /> WhatsApp</a>
+                      </div>
+                    </td>
+                    <td className="table-td">
+                      <strong>{order.building_location_details || '—'}</strong>
+                      {order.additional_location_details ? <small className="block">{order.additional_location_details}</small> : null}
+                    </td>
+                    <td className="table-td">
+                      {(order.items || []).map((item: any) => (
+                        <div key={`${order.id}-${item.product_id || item.product_name}`}>
+                          {item.product_name} × {item.quantity}
+                        </div>
+                      ))}
+                    </td>
                     <td className="table-td numeric"><strong>{formatKsh(Number(order.total || 0))}</strong></td>
                     <td className="table-td">
                       <span className={`badge ${order.payment_status === 'PAID' ? 'badge-success' : 'badge-warning'}`}>
                         {order.payment_status}
                       </span>
+                      <small className="order-payment-balance">Paid {formatKsh(Number(order.amount_paid || 0))} · Due {formatKsh(Number(order.amount_due ?? order.total ?? 0))}</small>
                     </td>
                     <td className="table-td">
                       <select
@@ -1974,6 +2707,27 @@ function OrdersSection() {
                       >
                         {statusOptions.map((item) => <option key={item} value={item}>{item}</option>)}
                       </select>
+                      <details className="order-status-history">
+                        <summary>History ({order.status_history?.length || 0})</summary>
+                        <ul>
+                          {(order.status_history || []).map((update: any) => (
+                            <li key={update.id}>
+                              <strong>{update.status}</strong> · {update.updated_by || 'System'} · {update.created_at ? new Date(update.created_at).toLocaleString() : 'Time unavailable'}
+                              {update.note ? <span>{update.note}</span> : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    </td>
+                    <td className="table-td">
+                      {Number(order.amount_due ?? order.total ?? 0) > 0 && order.order_status !== 'CANCELLED' ? (
+                        <button className="btn btn-secondary btn-sm" onClick={() => startPaymentVerification(order)}>Verify payment</button>
+                      ) : (
+                        <span className="badge badge-success">Fully paid</span>
+                      )}
+                    </td>
+                    <td className="table-td">
+                      {order.created_at ? new Date(order.created_at).toLocaleString() : '—'}
                     </td>
                     <td className="table-td">
                       <button className="btn btn-ghost btn-sm" onClick={() => window.open(`/track/${encodeURIComponent(order.tracking_number)}`, '_blank')}>
@@ -1987,55 +2741,151 @@ function OrdersSection() {
           </div>
         </div>
       )}
+      {paymentOrder ? (
+        <div className="admin-payment-modal-backdrop" onClick={() => setPaymentOrder(null)}>
+          <section className="admin-payment-modal" role="dialog" aria-modal="true" aria-labelledby="admin-payment-title" onClick={(event) => event.stopPropagation()}>
+            <h2 id="admin-payment-title">Verify payment · {paymentOrder.order_number}</h2>
+            <p>Remaining balance: <strong>{formatKsh(Number(paymentOrder.amount_due ?? paymentOrder.total ?? 0))}</strong></p>
+            <p className="admin-payment-warning">Only approve funds you have confirmed as received. For M-Pesa, match the reference against the official M-Pesa transaction statement; this project has no automated M-Pesa callback.</p>
+            {(paymentOrder.payment_history || []).map((payment: any) => (
+              <p className="admin-payment-history" key={payment.id}>
+                {payment.payment_method} · {formatKsh(Number(payment.amount))} · {payment.payment_reference || 'No reference'}
+              </p>
+            ))}
+            <form onSubmit={submitPaymentVerification}>
+              <label className="form-label">Payment method
+                <select className="form-select form-input-md" value={paymentForm.payment_method} onChange={(event) => setPaymentForm({ ...paymentForm, payment_method: event.target.value })}>
+                  <option value="M-Pesa">M-Pesa</option>
+                  <option value="Cash">Cash</option>
+                  <option value="Card">Card</option>
+                </select>
+              </label>
+              <label className="form-label">Amount received (KSh)
+                <input className="form-input form-input-md" type="number" min="0.01" step="0.01" max={Number(paymentOrder.amount_due ?? paymentOrder.total ?? 0)} required value={paymentForm.amount} onChange={(event) => setPaymentForm({ ...paymentForm, amount: event.target.value })} />
+              </label>
+              <label className="form-label">Transaction reference {paymentForm.payment_method === 'M-Pesa' ? '*' : ''}
+                <input className="form-input form-input-md" type="text" required={paymentForm.payment_method === 'M-Pesa'} value={paymentForm.payment_reference} onChange={(event) => setPaymentForm({ ...paymentForm, payment_reference: event.target.value })} />
+              </label>
+              <label className="form-label">Verification note
+                <textarea className="form-textarea" rows={2} maxLength={500} value={paymentForm.note} onChange={(event) => setPaymentForm({ ...paymentForm, note: event.target.value })} />
+              </label>
+              <label className="admin-payment-confirm">
+                <input type="checkbox" required checked={paymentForm.confirm_receipt} onChange={(event) => setPaymentForm({ ...paymentForm, confirm_receipt: event.target.checked })} />
+                <span>I confirm this payment has been received and verified.</span>
+              </label>
+              {paymentError ? <p className="checkout-error" role="alert">{paymentError}</p> : null}
+              <div className="admin-payment-actions">
+                <button type="button" className="btn btn-secondary" onClick={() => setPaymentOrder(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={paymentSubmitting}>{paymentSubmitting ? 'Saving…' : 'Confirm payment'}</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      ) : null}
     </div>
   )
 }
 
-function CategoriesSection() {
+function CategoriesSection({ onManageProducts }: { onManageProducts: (category: HomepageCategory) => void }) {
   const [categories, setCategories] = useState<HomepageCategory[]>([])
   const [editing, setEditing] = useState<HomepageCategory | null>(null)
-  const [form, setForm] = useState({ name: '', image_url: '', display_order: '0', is_active: true, show_on_homepage: true })
+  const [form, setForm] = useState({ name: '', description: '', image_url: '', display_order: '0', is_active: true, show_on_homepage: true })
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [uploadingImage, setUploadingImage] = useState(false)
+  const [deletingCategoryId, setDeletingCategoryId] = useState<number | null>(null)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
 
   const load = async () => {
     const token = localStorage.getItem('pazuri-admin-token')
-    const response = await fetch(apiUrl('admin/categories'), { headers: { Authorization: `Bearer ${token}` } })
-    if (response.ok) setCategories((await response.json()).categories || [])
+    if (!token) throw new Error('Administrator session is missing.')
+    setLoading(true)
+    try {
+      const response = await adminApi.categories.list(token)
+      setCategories(response.categories)
+      setError('')
+    } finally {
+      setLoading(false)
+    }
   }
 
-  useEffect(() => { void load() }, [])
+  useEffect(() => {
+    void load().catch((loadError: unknown) => {
+      setError(loadError instanceof Error ? loadError.message : 'Unable to load categories.')
+    })
+  }, [])
 
   const reset = () => {
     setEditing(null)
-    setForm({ name: '', image_url: '', display_order: '0', is_active: true, show_on_homepage: true })
+    setForm({ name: '', description: '', image_url: '', display_order: '0', is_active: true, show_on_homepage: true })
   }
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const token = localStorage.getItem('pazuri-admin-token')
-    const response = await fetch(apiUrl(editing ? `admin/categories/${editing.id}` : 'admin/categories'), {
-      method: editing ? 'PUT' : 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...form, display_order: Number(form.display_order) }),
-    })
-    if (response.ok) { reset(); await load() }
+    if (!token) {
+      setError('Administrator session is missing.')
+      return
+    }
+    setSaving(true)
+    setError('')
+    setSuccess('')
+    try {
+      const payload = { ...form, display_order: Number(form.display_order) }
+      const response = editing
+        ? await adminApi.categories.update(token, editing.id, payload)
+        : await adminApi.categories.create(token, payload)
+      setCategories((current) => [
+        ...current.filter((category) => category.id !== response.category.id),
+        response.category,
+      ].sort((left, right) => left.display_order - right.display_order || left.id - right.id))
+      setSuccess(editing ? 'Category updated.' : 'Category created.')
+      reset()
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to save category.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   const remove = async (categoryId: number) => {
     if (!window.confirm('Delete this category?')) return
     const token = localStorage.getItem('pazuri-admin-token')
-    let response = await fetch(apiUrl(`admin/categories/${categoryId}`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
-    if (response.status === 409) {
-      const payload = await response.json().catch(() => ({}))
-      const reassignment = window.prompt(`This category contains ${payload.product_count || 'some'} products. Enter a target category ID to reassign and delete:`)
-      if (reassignment) {
-        response = await fetch(apiUrl(`admin/categories/${categoryId}?reassign_to=${encodeURIComponent(reassignment)}`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
+    if (!token) {
+      setError('Administrator session is missing.')
+      return
+    }
+    setDeletingCategoryId(categoryId)
+    setError('')
+    setSuccess('')
+    try {
+      try {
+        await adminApi.categories.delete(token, categoryId)
+      } catch (deleteError) {
+        if (!(deleteError instanceof ApiError) || deleteError.status !== 409) throw deleteError
+        const payload = deleteError.payload
+        const productCount = payload && typeof payload === 'object' && 'product_count' in payload
+          ? Number(payload.product_count)
+          : 0
+        const reassignment = window.prompt(
+          `This category contains ${productCount || 'some'} products. Enter a target category ID to reassign and delete:`,
+        )
+        if (reassignment === null || !reassignment.trim()) return
+        const targetId = Number(reassignment)
+        if (!Number.isInteger(targetId) || targetId <= 0) {
+          window.alert('Enter a valid target category ID.')
+          return
+        }
+        await adminApi.categories.delete(token, categoryId, { reassign_to: targetId })
       }
+      setCategories((current) => current.filter((category) => category.id !== categoryId))
+      setSuccess('Category deleted. Its products were preserved and reassigned where required.')
+    } catch (deleteError) {
+      setError(deleteError instanceof Error ? deleteError.message : 'Unable to delete category.')
+    } finally {
+      setDeletingCategoryId(null)
     }
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({}))
-      window.alert(payload.error || 'Unable to delete category.')
-    }
-    await load()
   }
 
   return (
@@ -2048,51 +2898,67 @@ function CategoriesSection() {
         </div>
       </div>
 
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {success && <p className="text-success" role="status">{success}</p>}
+
       <div className="dashboard-card mb-6">
         <div style={{ padding: 'var(--space-5) var(--space-6)', borderBottom: '1px solid var(--color-border-light)' }}>
           <h3 className="text-lg font-medium">{editing ? 'Edit Category' : 'Add Category'}</h3>
         </div>
         <form onSubmit={submit} className="grid grid-cols-1 md:grid-cols-2 gap-4" style={{ padding: 'var(--space-6)' }}>
           <div className="form-group">
-            <label className="form-label">Name *</label>
-            <input type="text" className="form-input form-input-md" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
+            <label className="form-label" htmlFor="admin-category-name">Name *</label>
+            <input id="admin-category-name" type="text" className="form-input form-input-md" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
           </div>
           <div className="form-group">
-            <label className="form-label">Display Order</label>
-            <input type="number" className="form-input form-input-md" value={form.display_order} onChange={(e) => setForm({ ...form, display_order: e.target.value })} />
+            <label className="form-label" htmlFor="admin-category-order">Display Order</label>
+            <input id="admin-category-order" type="number" className="form-input form-input-md" value={form.display_order} onChange={(e) => setForm({ ...form, display_order: e.target.value })} />
           </div>
           <div className="form-group md:col-span-2">
-            <label className="form-label">Image URL</label>
+            <label className="form-label" htmlFor="admin-category-description">Description</label>
+            <textarea id="admin-category-description" className="form-input form-input-md" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={3} />
+          </div>
+          <div className="form-group md:col-span-2">
+            <label className="form-label" htmlFor="admin-category-image-url">Image URL</label>
             <div className="flex gap-2 flex-wrap">
-              <input type="text" className="form-input form-input-md flex-1" value={form.image_url} onChange={(e) => setForm({ ...form, image_url: e.target.value })} />
+              <input id="admin-category-image-url" type="text" className="form-input form-input-md flex-1" value={form.image_url} onChange={(e) => setForm({ ...form, image_url: e.target.value })} />
               <label className="btn btn-secondary">
                 <Upload size={18} />
-                Upload Image
+                {uploadingImage ? 'Uploading…' : 'Upload Image'}
                 <input type="file" accept="image/*" className="sr-only" onChange={(event) => {
                   const file = event.target.files?.[0]
-                  if (file) void uploadAdminImage(file).then((url) => setForm((current) => ({ ...current, image_url: url }))).catch((error) => window.alert(error instanceof Error ? error.message : 'Upload failed'))
+                  if (file) {
+                    setUploadingImage(true)
+                    setError('')
+                    void uploadAdminImage(file)
+                      .then((url) => setForm((current) => ({ ...current, image_url: url })))
+                      .catch((uploadError: unknown) => setError(uploadError instanceof Error ? uploadError.message : 'Image upload failed.'))
+                      .finally(() => setUploadingImage(false))
+                  }
                 }} />
               </label>
             </div>
             {form.image_url && <img src={form.image_url} alt="Preview" className="mt-2 h-32 w-auto object-cover rounded-lg" />}
           </div>
           <div className="form-group">
-            <label className="form-label">Active</label>
-            <select className="form-select form-input-md" value={form.is_active ? 'yes' : 'no'} onChange={(e) => setForm({ ...form, is_active: e.target.value === 'yes' })}>
+            <label className="form-label" htmlFor="admin-category-active">Active</label>
+            <select id="admin-category-active" className="form-select form-input-md" value={form.is_active ? 'yes' : 'no'} onChange={(e) => setForm({ ...form, is_active: e.target.value === 'yes' })}>
               <option value="yes">Active</option>
               <option value="no">Inactive</option>
             </select>
           </div>
           <div className="form-group">
-            <label className="form-label">Show on Homepage</label>
-            <select className="form-select form-input-md" value={form.show_on_homepage ? 'yes' : 'no'} onChange={(e) => setForm({ ...form, show_on_homepage: e.target.value === 'yes' })}>
+            <label className="form-label" htmlFor="admin-category-homepage">Show on Homepage</label>
+            <select id="admin-category-homepage" className="form-select form-input-md" value={form.show_on_homepage ? 'yes' : 'no'} onChange={(e) => setForm({ ...form, show_on_homepage: e.target.value === 'yes' })}>
               <option value="yes">Visible</option>
               <option value="no">Hidden</option>
             </select>
           </div>
           <div className="form-group md:col-span-2 flex justify-end gap-3 pt-4 border-t">
             {editing && <button type="button" className="btn btn-secondary" onClick={reset}>Cancel</button>}
-            <button type="submit" className="btn btn-primary">{editing ? 'Save Category' : 'Create Category'}</button>
+            <button type="submit" className="btn btn-primary" disabled={saving || uploadingImage}>
+              {saving ? 'Saving…' : editing ? 'Save Category' : 'Create Category'}
+            </button>
           </div>
         </form>
       </div>
@@ -2101,7 +2967,11 @@ function CategoriesSection() {
         <div style={{ padding: 'var(--space-5) var(--space-6)', borderBottom: '1px solid var(--color-border-light)' }}>
           <h3 className="text-lg font-medium">Categories</h3>
         </div>
-        {categories.length === 0 ? (
+        {loading ? (
+          <div className="empty-state" role="status" style={{ padding: 'var(--space-12) var(--space-6)' }}>
+            <p className="text-tertiary">Loading categories…</p>
+          </div>
+        ) : categories.length === 0 ? (
           <div className="empty-state" style={{ padding: 'var(--space-12) var(--space-6)' }}>
             <p className="text-tertiary">No categories found.</p>
           </div>
@@ -2124,7 +2994,15 @@ function CategoriesSection() {
                     <td className="table-td">
                       <img src={category.image_url || defaultHero.image_url} alt="" width="60" height="40" className="rounded-lg object-cover" />
                     </td>
-                    <td className="table-td"><span className="font-medium">{category.name}</span></td>
+                    <td className="table-td">
+                      <button
+                        type="button"
+                        className="font-medium"
+                        onClick={() => onManageProducts({ ...category, name: normalizeCategoryName(category.name) })}
+                      >
+                        {normalizeCategoryName(category.name)}
+                      </button>
+                    </td>
                     <td className="table-td">{category.display_order}</td>
                     <td className="table-td">
                       <span className={`badge ${category.is_active ? 'badge-success' : 'badge-neutral'}`}>
@@ -2138,10 +3016,11 @@ function CategoriesSection() {
                     </td>
                     <td className="table-td">
                       <div className="table-actions">
-                        <button className="table-action-btn" onClick={() => {
+                        <button className="table-action-btn" aria-label={`Edit ${normalizeCategoryName(category.name)}`} onClick={() => {
                           setEditing(category)
                           setForm({
-                            name: category.name,
+                            name: normalizeCategoryName(category.name),
+                            description: category.description || '',
                             image_url: category.image_url || '',
                             display_order: String(category.display_order),
                             is_active: category.is_active,
@@ -2150,7 +3029,7 @@ function CategoriesSection() {
                         }}>
                           <Edit size={16} />
                         </button>
-                        <button className="table-action-btn delete" onClick={() => void remove(category.id)}>
+                        <button className="table-action-btn delete" aria-label={`Delete ${normalizeCategoryName(category.name)}`} disabled={deletingCategoryId === category.id} onClick={() => void remove(category.id)}>
                           <Trash2 size={16} />
                         </button>
                       </div>
@@ -2319,6 +3198,11 @@ function OffersSection() {
   const [offers, setOffers] = useState<Offer[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [editing, setEditing] = useState<Offer | null>(null)
+  const [offersLoading, setOffersLoading] = useState(true)
+  const [offersError, setOffersError] = useState('')
+  const [productsError, setProductsError] = useState('')
+  const [selectedOfferIds, setSelectedOfferIds] = useState<number[]>([])
+  const [bulkDeleting, setBulkDeleting] = useState(false)
   const [form, setForm] = useState({
     title: '',
     description: '',
@@ -2331,21 +3215,40 @@ function OffersSection() {
     expiry_date: '',
     cta_label: 'Shop Offers',
     cta_url: '#offers',
+    display_location: 'offers',
     is_published: true,
   })
 
   const load = async () => {
     const token = localStorage.getItem('pazuri-admin-token')
-    if (!token) return
-    const headers = { Authorization: `Bearer ${token}` }
-    const [offerRes, productRes] = await Promise.all([
-      fetch(apiUrl('admin/offers'), { headers }),
-      fetch(apiUrl('products'), { headers }),
-    ])
-    const offerPayload = offerRes.ok ? await offerRes.json() : { offers: [] }
-    const productPayload = productRes.ok ? await productRes.json() : { products: [] }
-    setOffers(Array.isArray(offerPayload.offers) ? offerPayload.offers : [])
-    setProducts(Array.isArray(productPayload.products) ? productPayload.products : [])
+    if (!token) {
+      setOffers([])
+      setOffersError('Administrator session is missing. Sign in again to load promotions.')
+      setOffersLoading(false)
+      return
+    }
+
+    setOffersLoading(true)
+    try {
+      const offerPayload = await adminApi.offers.list(token)
+      setOffers(Array.isArray(offerPayload.offers) ? offerPayload.offers : [])
+      setSelectedOfferIds([])
+      setOffersError('')
+      try {
+        const productPayload = await publicApi.products.list()
+        setProducts(Array.isArray(productPayload.products) ? productPayload.products : [])
+        setProductsError('')
+      } catch (loadError) {
+        setProducts([])
+        setProductsError(loadError instanceof Error ? loadError.message : 'Unable to load product names.')
+      }
+    } catch (loadError) {
+      setOffers([])
+      setSelectedOfferIds([])
+      setOffersError(loadError instanceof Error ? loadError.message : 'Unable to load promotions from the server.')
+    } finally {
+      setOffersLoading(false)
+    }
   }
 
   useEffect(() => { void load() }, [])
@@ -2364,6 +3267,7 @@ function OffersSection() {
       expiry_date: '',
       cta_label: 'Shop Offers',
       cta_url: '#offers',
+      display_location: 'offers',
       is_published: true,
     })
   }
@@ -2371,18 +3275,24 @@ function OffersSection() {
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const token = localStorage.getItem('pazuri-admin-token')
+    if (!token) {
+      setOffersError('Administrator session is missing. Sign in again before saving a promotion.')
+      return
+    }
     const payload = {
       ...form,
       product_id: form.product_id ? Number(form.product_id) : null,
       promo_price: Number(form.promo_price || 0),
       original_price: Number(form.original_price || 0),
     }
-    const response = await fetch(apiUrl(editing ? `admin/offers/${editing.id}` : 'admin/offers'), {
-      method: editing ? 'PUT' : 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-    if (response.ok) { reset(); await load() }
+    try {
+      if (editing) await adminApi.offers.update(token, editing.id, payload)
+      else await adminApi.offers.create(token, payload)
+      reset()
+      await load()
+    } catch (saveError) {
+      setOffersError(saveError instanceof Error ? saveError.message : 'Unable to save promotion.')
+    }
   }
 
   const edit = (offer: Offer) => {
@@ -2399,14 +3309,47 @@ function OffersSection() {
       expiry_date: offer.expiry_date ? offer.expiry_date.slice(0, 16) : '',
       cta_label: offer.cta_label || 'Shop Offers',
       cta_url: offer.cta_url || '#offers',
+      display_location: offer.display_location || 'offers',
       is_published: offer.is_published !== false,
     })
   }
 
   const remove = async (offerId: number) => {
     const token = localStorage.getItem('pazuri-admin-token')
-    await fetch(apiUrl(`admin/offers/${offerId}`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
-    await load()
+    if (!token) {
+      window.alert('Administrator session is missing.')
+      return
+    }
+    try {
+      await adminApi.offers.delete(token, offerId)
+      await load()
+    } catch (deleteError) {
+      setOffersError(deleteError instanceof Error ? deleteError.message : 'Unable to delete offer.')
+    }
+  }
+
+  const removeSelected = async () => {
+    const token = localStorage.getItem('pazuri-admin-token')
+    if (!token) {
+      setOffersError('Administrator session is missing.')
+      return
+    }
+    if (!selectedOfferIds.length || !window.confirm(`Delete ${selectedOfferIds.length} selected campaign${selectedOfferIds.length === 1 ? '' : 's'}?`)) return
+
+    setBulkDeleting(true)
+    setOffersError('')
+    try {
+      const selectedIds = [...selectedOfferIds]
+      const results = await Promise.allSettled(selectedIds.map((id) => adminApi.offers.delete(token, id)))
+      const failedIds = selectedIds.filter((_, index) => results[index].status === 'rejected')
+      await load()
+      setSelectedOfferIds(failedIds)
+      if (failedIds.length) {
+        setOffersError(`${selectedIds.length - failedIds.length} campaign(s) deleted; ${failedIds.length} could not be deleted. Retry the selected campaigns.`)
+      }
+    } finally {
+      setBulkDeleting(false)
+    }
   }
 
   return (
@@ -2463,6 +3406,13 @@ function OffersSection() {
             </select>
           </div>
           <div className="form-group">
+            <label className="form-label">Display Location</label>
+            <select className="form-select form-input-md" value={form.display_location} onChange={(e) => setForm({ ...form, display_location: e.target.value })}>
+              <option value="offers">Offers</option>
+              <option value="deals">Deals of the Week</option>
+            </select>
+          </div>
+          <div className="form-group">
             <label className="form-label">Start Date</label>
             <input type="datetime-local" className="form-input form-input-md" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} />
           </div>
@@ -2494,16 +3444,33 @@ function OffersSection() {
       </div>
 
       <div className="card">
-        <h3 className="text-lg font-medium mb-4">Campaigns</h3>
-        {offers.length === 0 ? (
-          <div className="empty-state">
-            <p className="text-tertiary">No promotions have been created.</p>
-          </div>
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <h3 className="text-lg font-medium">Campaigns</h3>
+          <button type="button" className="btn btn-error" disabled={selectedOfferIds.length === 0 || bulkDeleting} onClick={() => void removeSelected()}>
+            {bulkDeleting ? 'Deleting…' : `Delete selected (${selectedOfferIds.length})`}
+          </button>
+        </div>
+        {offersError ? <p className="form-error" role="alert">{offersError}</p> : null}
+        {productsError ? <p className="form-error" role="alert">{productsError}</p> : null}
+        {offersLoading ? <p role="status">Loading promotions…</p> : offers.length === 0 ? (
+          !offersError ? (
+            <div className="empty-state">
+              <p className="text-tertiary">No promotions have been created.</p>
+            </div>
+          ) : null
         ) : (
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr className="table-header">
+                  <th className="table-th">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all campaigns"
+                      checked={offers.length > 0 && selectedOfferIds.length === offers.length}
+                      onChange={(event) => setSelectedOfferIds(event.target.checked ? offers.map((offer) => offer.id) : [])}
+                    />
+                  </th>
                   <th className="table-th">Image</th>
                   <th className="table-th">Title</th>
                   <th className="table-th">Badge</th>
@@ -2511,6 +3478,7 @@ function OffersSection() {
                   <th className="table-th">Promo Price</th>
                   <th className="table-th">Original Price</th>
                   <th className="table-th">Status</th>
+                  <th className="table-th">Display Location</th>
                   <th className="table-th">Validity</th>
                   <th className="table-th">Actions</th>
                 </tr>
@@ -2518,6 +3486,16 @@ function OffersSection() {
               <tbody>
                 {offers.map((offer) => (
                   <tr key={offer.id} className="table-row table-row-hover">
+                    <td className="table-td">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select campaign ${offer.title}`}
+                        checked={selectedOfferIds.includes(offer.id)}
+                        onChange={(event) => setSelectedOfferIds((current) => event.target.checked
+                          ? [...current, offer.id]
+                          : current.filter((id) => id !== offer.id))}
+                      />
+                    </td>
                     <td className="table-td">
                       <img src={offer.image_url || defaultHero.image_url} alt="" width="60" height="40" className="rounded-lg object-cover" />
                     </td>
@@ -2533,6 +3511,7 @@ function OffersSection() {
                         {offer.is_published ? 'Published' : 'Deactivated'}
                       </span>
                     </td>
+                    <td className="table-td">{offer.display_location === 'deals' ? 'Deals of the Week' : 'Offers'}</td>
                     <td className="table-td text-sm">
                       {offer.start_date ? new Date(offer.start_date).toLocaleDateString() : 'Always'} –{' '}
                       {offer.expiry_date ? new Date(offer.expiry_date).toLocaleDateString() : 'No expiry'}
@@ -2559,9 +3538,14 @@ function OffersSection() {
 }
 
 function DealsSection() {
-  const [deals, setDeals] = useState<any[]>([])
+  const [deals, setDeals] = useState<Deal[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [editing, setEditing] = useState<number | null>(null)
+  const [dealsError, setDealsError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [selectedDealIds, setSelectedDealIds] = useState<number[]>([])
+  const [bulkDeleting, setBulkDeleting] = useState(false)
   const [form, setForm] = useState({
     title: '',
     description: '',
@@ -2576,17 +3560,34 @@ function DealsSection() {
     is_active: true,
     is_featured: false,
     display_order: '0',
+    display_location: 'deals',
   })
 
   const load = async () => {
     const token = localStorage.getItem('pazuri-admin-token')
-    const headers = { Authorization: `Bearer ${token}` }
-    const [dealRes, productRes] = await Promise.all([
-      fetch(apiUrl('admin/deals'), { headers }),
-      fetch(apiUrl('admin/products'), { headers }),
-    ])
-    if (dealRes.ok) setDeals((await dealRes.json()).deals || [])
-    if (productRes.ok) setProducts((await productRes.json()).products || [])
+    if (!token) {
+      setDeals([])
+      setDealsError('Administrator session is missing. Sign in again to load deals.')
+      setLoading(false)
+      return
+    }
+
+    setLoading(true)
+    try {
+      const [dealPayload, productPayload] = await Promise.all([
+        adminApi.deals.adminList(token),
+        adminApi.products.list(token),
+      ])
+      setDeals(Array.isArray(dealPayload.deals) ? dealPayload.deals : [])
+      setProducts(Array.isArray(productPayload.products) ? productPayload.products : [])
+      setSelectedDealIds([])
+      setDealsError('')
+    } catch (loadError) {
+      setDeals([])
+      setDealsError(loadError instanceof Error ? loadError.message : 'Unable to load deals from the server.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   useEffect(() => { void load() }, [])
@@ -2607,38 +3608,78 @@ function DealsSection() {
       is_active: true,
       is_featured: false,
       display_order: '0',
+      display_location: 'deals',
     })
   }
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const token = localStorage.getItem('pazuri-admin-token')
+    if (!token) {
+      setDealsError('Administrator session is missing. Sign in again before saving a deal.')
+      return
+    }
     const payload = {
       ...form,
       original_price: Number(form.original_price || 0),
       deal_price: Number(form.deal_price || 0),
       display_order: Number(form.display_order || 0),
       product_ids: form.product_ids,
+      display_location: form.display_location as Deal['display_location'],
     }
-    const response = await fetch(apiUrl(editing ? `admin/deals/${editing}` : 'admin/deals'), {
-      method: editing ? 'PUT' : 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-    if (response.ok) {
+    setSaving(true)
+    setDealsError('')
+    try {
+      if (editing) await adminApi.deals.update(token, editing, payload)
+      else await adminApi.deals.create(token, payload)
       reset()
       await load()
+    } catch (saveError) {
+      setDealsError(saveError instanceof Error ? saveError.message : 'Unable to save deal.')
+    } finally {
+      setSaving(false)
     }
   }
 
   const remove = async (dealId: number) => {
     if (!window.confirm('Delete this deal?')) return
     const token = localStorage.getItem('pazuri-admin-token')
-    await fetch(apiUrl(`admin/deals/${dealId}`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
-    await load()
+    if (!token) {
+      window.alert('Administrator session is missing.')
+      return
+    }
+    try {
+      await adminApi.deals.delete(token, dealId)
+      await load()
+    } catch (deleteError) {
+      window.alert(deleteError instanceof Error ? deleteError.message : 'Unable to delete deal.')
+    }
   }
 
-  const editDeal = (deal: any) => {
+  const removeSelected = async () => {
+    const token = localStorage.getItem('pazuri-admin-token')
+    if (!token) {
+      setDealsError('Administrator session is missing.')
+      return
+    }
+    if (!selectedDealIds.length || !window.confirm(`Delete ${selectedDealIds.length} selected deal${selectedDealIds.length === 1 ? '' : 's'}?`)) return
+
+    setBulkDeleting(true)
+    setDealsError('')
+    try {
+      const results = await Promise.allSettled(selectedDealIds.map((id) => adminApi.deals.delete(token, id)))
+      const failedIds = selectedDealIds.filter((_, index) => results[index].status === 'rejected')
+      await load()
+      setSelectedDealIds(failedIds)
+      if (failedIds.length) {
+        setDealsError(`${results.length - failedIds.length} deal(s) deleted; ${failedIds.length} could not be deleted. Retry the selected deals.`)
+      }
+    } finally {
+      setBulkDeleting(false)
+    }
+  }
+
+  const editDeal = (deal: Deal) => {
     setEditing(deal.id)
     setForm({
       title: deal.title,
@@ -2654,6 +3695,7 @@ function DealsSection() {
       is_active: deal.is_active !== false,
       is_featured: deal.is_featured === true,
       display_order: String(deal.display_order || 0),
+      display_location: deal.display_location || 'deals',
     })
   }
 
@@ -2702,6 +3744,13 @@ function DealsSection() {
             <input type="number" className="form-input form-input-md" value={form.display_order} onChange={(e) => setForm({ ...form, display_order: e.target.value })} />
           </div>
           <div className="form-group">
+            <label className="form-label">Display Location</label>
+            <select className="form-select form-input-md" value={form.display_location} onChange={(e) => setForm({ ...form, display_location: e.target.value })}>
+              <option value="offers">Offers</option>
+              <option value="deals">Deals of the Week</option>
+            </select>
+          </div>
+          <div className="form-group">
             <label className="form-label">Start Date</label>
             <input type="datetime-local" className="form-input form-input-md" value={form.start_date} onChange={(e) => setForm({ ...form, start_date: e.target.value })} />
           </div>
@@ -2739,28 +3788,45 @@ function DealsSection() {
           </div>
           <div className="form-group md:col-span-2 flex justify-end gap-3 pt-4 border-t">
             {editing && <button type="button" className="btn btn-secondary" onClick={reset}>Cancel</button>}
-            <button type="submit" className="btn btn-primary">{editing ? 'Save Deal' : 'Create Deal'}</button>
+            <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : editing ? 'Save Deal' : 'Create Deal'}</button>
           </div>
         </form>
       </div>
 
       <div className="card">
-        <h3 className="text-lg font-medium mb-4">Deals</h3>
-        {deals.length === 0 ? (
-          <div className="empty-state">
-            <p className="text-tertiary">No deals have been created.</p>
-          </div>
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <h3 className="text-lg font-medium">Deals</h3>
+          <button type="button" className="btn btn-error" disabled={selectedDealIds.length === 0 || bulkDeleting} onClick={() => void removeSelected()}>
+            {bulkDeleting ? 'Deleting…' : `Delete selected (${selectedDealIds.length})`}
+          </button>
+        </div>
+        {dealsError ? <p className="form-error" role="alert">{dealsError}</p> : null}
+        {loading ? <p role="status">Loading deals…</p> : deals.length === 0 ? (
+          !dealsError ? (
+            <div className="empty-state">
+              <p className="text-tertiary">No deals have been created.</p>
+            </div>
+          ) : null
         ) : (
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr className="table-header">
+                  <th className="table-th">
+                    <input
+                      type="checkbox"
+                      aria-label="Select all deals"
+                      checked={deals.length > 0 && selectedDealIds.length === deals.length}
+                      onChange={(event) => setSelectedDealIds(event.target.checked ? deals.map((deal) => deal.id) : [])}
+                    />
+                  </th>
                   <th className="table-th">Image</th>
                   <th className="table-th">Title</th>
                   <th className="table-th">Type</th>
                   <th className="table-th">Original Price</th>
                   <th className="table-th">Deal Price</th>
                   <th className="table-th">Discount</th>
+                  <th className="table-th">Display Location</th>
                   <th className="table-th">Status</th>
                   <th className="table-th">Actions</th>
                 </tr>
@@ -2769,6 +3835,16 @@ function DealsSection() {
                 {deals.map((deal) => (
                   <tr key={deal.id} className="table-row table-row-hover">
                     <td className="table-td">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select deal ${deal.title}`}
+                        checked={selectedDealIds.includes(deal.id)}
+                        onChange={(event) => setSelectedDealIds((current) => event.target.checked
+                          ? [...current, deal.id]
+                          : current.filter((id) => id !== deal.id))}
+                      />
+                    </td>
+                    <td className="table-td">
                       <img src={deal.image_url || defaultHero.image_url} alt="" width="60" height="40" className="rounded-lg object-cover" />
                     </td>
                     <td className="table-td"><span className="font-medium">{deal.title}</span></td>
@@ -2776,6 +3852,7 @@ function DealsSection() {
                     <td className="table-td"><del>{formatKsh(Number(deal.original_price || 0))}</del></td>
                     <td className="table-td"><strong className="text-accent">{formatKsh(Number(deal.deal_price || 0))}</strong></td>
                     <td className="table-td">{deal.discount_info || `${Math.round((1 - Number(deal.deal_price || 0) / Number(deal.original_price || 1)) * 100)}%`}</td>
+                    <td className="table-td">{deal.display_location === 'offers' ? 'Offers' : 'Deals of the Week'}</td>
                     <td className="table-td">
                       <span className={`badge ${deal.is_active ? 'badge-success' : 'badge-neutral'}`}>
                         {deal.is_active ? 'Active' : 'Inactive'}
@@ -2802,181 +3879,751 @@ function DealsSection() {
   )
 }
 function HeroSlidesSection() {
-  const [slides, setSlides] = useState<Array<HeroContent & { id: number; sort_order?: number; is_published?: boolean }>>([])
+  const [slides, setSlides] = useState<AdminHeroSlide[]>([])
   const [editing, setEditing] = useState<number | null>(null)
   const [form, setForm] = useState({
-    title: 'Sourced from Lake Victoria.',
-    subtitle: 'Sourced from Lake Victoria.',
+    image_name: '',
+    title: '',
+    subtitle: '',
     description: '',
     image_url: '',
     cta_label: '',
     cta_url: '',
     sort_order: '0',
     is_published: true,
+    text_alignment: 'left',
+    alt_text: '',
   })
+  const [uploading, setUploading] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState(0)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
 
   const load = async () => {
     const token = localStorage.getItem('pazuri-admin-token')
-    const response = await fetch(apiUrl('admin/content/hero'), { headers: { Authorization: `Bearer ${token}` } })
-    if (response.ok) {
-      const payload = await response.json()
-      setSlides(Array.isArray(payload.slides) ? payload.slides : [])
+    if (!token) return
+    try {
+      const response = await fetch(apiUrl('admin/content/hero'), { headers: { Authorization: `Bearer ${token}` } })
+      if (response.ok) {
+        const payload = await response.json()
+        setSlides(Array.isArray(payload.slides) ? payload.slides : [])
+      }
+    } catch {
+      setError('Failed to load hero slides')
     }
   }
 
   useEffect(() => { void load() }, [])
 
+  const handleImageUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (file) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+        setError('Please select a JPG, PNG, or WebP image.')
+        return
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        setError('Image must be 5 MB or smaller.')
+        return
+      }
+      setUploading(true)
+      setUploadProgress(0)
+      uploadAdminImage(file)
+        .then((url) => {
+          setUploadProgress(100)
+          setForm((current) => ({ ...current, image_url: url }))
+        })
+        .catch((err) => setError(err instanceof Error ? err.message : 'Upload failed'))
+        .finally(() => {
+          setUploading(false)
+          setUploadProgress(0)
+        })
+    }
+  }
+
+  const removeImage = () => setForm((current) => ({ ...current, image_url: '' }))
+
   const reset = () => {
     setEditing(null)
     setForm({
-      title: 'Sourced from Lake Victoria.',
-      subtitle: 'Sourced from Lake Victoria.',
+      image_name: '',
+      title: '',
+      subtitle: '',
       description: '',
       image_url: '',
       cta_label: '',
       cta_url: '',
       sort_order: '0',
       is_published: true,
+      text_alignment: 'left',
+      alt_text: '',
     })
+    setError('')
+    setSuccess('')
   }
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
+    setError('')
+    setSuccess('')
     const token = localStorage.getItem('pazuri-admin-token')
-    const payload = { ...form, sort_order: Number(form.sort_order || 0) }
-    const response = await fetch(apiUrl(editing ? 'admin/content/hero' : 'admin/content/hero'), {
-      method: editing ? 'PUT' : 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(editing ? { ...payload, id: editing } : payload),
-    })
-    if (response.ok) { reset(); await load() }
+    if (!token) {
+      setError('Administrator session is missing.')
+      return
+    }
+    if (!form.image_url) {
+      setError('An image is required.')
+      return
+    }
+    if (!form.title.trim()) {
+      setError('A title is required.')
+      return
+    }
+    const payload = {
+      image_name: form.image_name,
+      title: form.title,
+      subtitle: form.subtitle,
+      description: form.description,
+      image_url: form.image_url,
+      cta_label: form.cta_label,
+      cta_url: form.cta_url,
+      sort_order: Number(form.sort_order || 0),
+      is_published: form.is_published,
+      text_alignment: form.text_alignment,
+      alt_text: form.alt_text,
+    }
+    try {
+      const response = await fetch(apiUrl(editing ? 'admin/content/hero' : 'admin/content/hero'), {
+        method: editing ? 'PUT' : 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(editing ? { ...payload, id: editing } : payload),
+      })
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok) throw new Error(result.error || 'Unable to save slide.')
+      setSuccess(editing ? 'Slide updated successfully.' : 'Slide created successfully.')
+      reset()
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save slide.')
+    }
   }
 
   const remove = async (slideId: number) => {
+    if (!window.confirm('Delete this slide? This action cannot be undone.')) return
+    setError('')
     const token = localStorage.getItem('pazuri-admin-token')
-    await fetch(apiUrl(`admin/content/hero?id=${slideId}`), { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } })
-    await load()
+    if (!token) {
+      setError('Administrator session is missing.')
+      return
+    }
+    try {
+      await adminApi.hero.delete(token, slideId)
+      setSuccess('Slide deleted successfully.')
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete slide.')
+    }
+  }
+
+  const startEdit = (slide: typeof slides[0]) => {
+    setEditing(slide.id)
+    setForm({
+      image_name: slide.image_name || '',
+      title: slide.title || '',
+      subtitle: slide.subtitle || '',
+      description: slide.description || '',
+      image_url: slide.image_url || '',
+      cta_label: slide.cta_label || '',
+      cta_url: slide.cta_url || '',
+      sort_order: String(slide.sort_order ?? 0),
+      is_published: slide.is_published !== false,
+      text_alignment: slide.text_alignment || 'left',
+      alt_text: slide.alt_text || '',
+    })
+    setError('')
+    setSuccess('')
+  }
+
+  const stats = {
+    total: slides.length,
+    active: slides.filter(s => s.is_published).length,
+    inactive: slides.filter(s => !s.is_published).length,
   }
 
   return (
-    <div className="section">
+    <div className="admin-section">
+      {/* Page Header with Stats */}
       <div className="page-header">
-        <div>
-          <p className="section-kicker">Hero Section</p>
-          <h1 className="page-title">Promotional Slides</h1>
+        <div className="page-header-content">
+          <p className="section-kicker">Content Management</p>
+          <h1 className="page-title">Hero Content</h1>
+          <p className="page-subtitle">Manage hero slider images, headings, and call-to-action content for the homepage.</p>
+        </div>
+        <div className="page-header-actions">
+          <div className="admin-metrics-grid" style={{gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px', marginRight: '16px'}}>
+            <div className="stat-card">
+              <div className="stat-card-header">
+                <span className="stat-card-label">Total Slides</span>
+              </div>
+              <div className="stat-card-body">
+                <p className="stat-card-value">{stats.total}</p>
+              </div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-card-header">
+                <span className="stat-card-label">Active</span>
+              </div>
+              <div className="stat-card-body">
+                <p className="stat-card-value" style={{color: 'var(--admin-success)'}}>{stats.active}</p>
+              </div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-card-header">
+                <span className="stat-card-label">Inactive</span>
+              </div>
+              <div className="stat-card-body">
+                <p className="stat-card-value" style={{color: 'var(--admin-text-muted)'}}>{stats.inactive}</p>
+              </div>
+            </div>
+          </div>
+          <button className="btn btn-primary" onClick={reset}>
+            <Plus size={18} />
+            Add New Slide
+          </button>
         </div>
       </div>
 
+      {/* Creation/Editing Panel - Two Column Layout */}
       <div className="card mb-6">
-        <h3 className="text-lg font-medium mb-4">{editing ? 'Edit Promotional Slide' : 'Create Promotional Slide'}</h3>
-        <form onSubmit={submit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="form-group md:col-span-2">
-            <label className="form-label">Slide Image *</label>
-            <div className="flex gap-2 flex-wrap">
-              <input type="text" className="form-input form-input-md flex-1" value={form.image_url} onChange={(e) => setForm({ ...form, image_url: e.target.value })} required />
-              <label className="btn btn-secondary">
-                <Upload size={18} />
-                Upload Image
-                <input type="file" accept="image/*" className="sr-only" onChange={(event) => {
-                  const file = event.target.files?.[0]
-                  if (file) void uploadAdminImage(file).then((url) => setForm((current) => ({ ...current, image_url: url }))).catch((error) => window.alert(error instanceof Error ? error.message : 'Upload failed'))
-                }} />
-              </label>
-            </div>
-            {form.image_url && <img src={form.image_url} alt="Preview" className="mt-2 h-32 w-auto object-cover rounded-lg" />}
-          </div>
-          <div className="form-group">
-            <label className="form-label">Title</label>
-            <input type="text" className="form-input form-input-md" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-          </div>
-          <div className="form-group">
-            <label className="form-label">Subtitle</label>
-            <input type="text" className="form-input form-input-md" value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })} />
-          </div>
-          <div className="form-group md:col-span-2">
-            <label className="form-label">Description</label>
-            <textarea rows={3} className="form-textarea" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-          </div>
-          <div className="form-group">
-            <label className="form-label">CTA Label</label>
-            <input type="text" className="form-input form-input-md" value={form.cta_label} onChange={(e) => setForm({ ...form, cta_label: e.target.value })} />
-          </div>
-          <div className="form-group">
-            <label className="form-label">CTA URL</label>
-            <input type="text" className="form-input form-input-md" value={form.cta_url} onChange={(e) => setForm({ ...form, cta_url: e.target.value })} />
-          </div>
-          <div className="form-group">
-            <label className="form-label">Display Order</label>
-            <input type="number" className="form-input form-input-md" value={form.sort_order} onChange={(e) => setForm({ ...form, sort_order: e.target.value })} />
-          </div>
-          <div className="form-group">
-            <label className="form-label">Status</label>
-            <select className="form-select form-input-md" value={form.is_published ? 'active' : 'inactive'} onChange={(e) => setForm({ ...form, is_published: e.target.value === 'active' })}>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </div>
-          <div className="form-group md:col-span-2 flex justify-end gap-3 pt-4 border-t">
-            {editing && <button type="button" className="btn btn-secondary" onClick={reset}>Cancel</button>}
-            <button type="submit" className="btn btn-primary">{editing ? 'Save Slide' : 'Create Slide'}</button>
-          </div>
-        </form>
-      </div>
-
-      <div className="card">
-        <h3 className="text-lg font-medium mb-4">Promotional Slides</h3>
-        {slides.length === 0 ? (
-          <div className="empty-state">
-            <p className="text-tertiary">No promotional slides have been created.</p>
-          </div>
-        ) : (
-          <div className="grid grid-2 md:grid-3 lg:grid-4 gap-4">
-            {slides.map((slide) => (
-              <div key={slide.id} className="card card-interactive">
-                <img src={slide.image_url || defaultHero.image_url} alt="" className="w-full h-40 object-cover rounded-lg mb-3" />
-                <h4 className="font-medium mb-1">{slide.title || 'Promotional Slide'}</h4>
-                <p className="text-tertiary text-sm mb-3">
-                  {slide.is_published ? 'Active' : 'Inactive'} · Order {slide.sort_order ?? 0}
-                </p>
-                <div className="flex gap-2">
-                  <button className="btn btn-ghost btn-sm flex-1" onClick={() => {
-                    setEditing(slide.id)
-                    setForm({
-                      title: slide.title || '',
-                      subtitle: slide.subtitle || '',
-                      description: slide.description || '',
-                      image_url: slide.image_url || '',
-                      cta_label: slide.cta_label || '',
-                      cta_url: slide.cta_url || '',
-                      sort_order: String(slide.sort_order ?? 0),
-                      is_published: slide.is_published !== false,
-                    })
-                  }}>
-                    <Edit size={16} /> Edit
-                  </button>
-                  <button className="btn btn-ghost btn-sm btn-error" onClick={() => void remove(slide.id)}>
-                    <Trash2 size={16} />
-                  </button>
+        <div className="card-header">
+          <h3>{editing ? 'Edit Hero Slide' : 'Create New Hero Slide'}</h3>
+          {editing && <span className="badge badge-primary">Editing Slide #{editing}</span>}
+        </div>
+        <div className="card-body">
+          <form onSubmit={submit} className="hero-form-grid" style={{display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '24px', alignItems: 'start'}}>
+            {/* LEFT COLUMN - Image Upload */}
+            <div className="hero-image-panel" style={{display: 'flex', flexDirection: 'column', gap: '16px'}}>
+              <div className="form-group">
+                <label className="form-label">Slide Image <span style={{color: 'var(--admin-error)'}}>*</span></label>
+                <div className="image-upload-area" style={{border: '2px dashed var(--admin-border)', borderRadius: 'var(--admin-radius-lg)', padding: '24px', textAlign: 'center', background: 'var(--admin-bg)', position: 'relative', minHeight: '200px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '12px'}}>
+                  {form.image_url ? (
+                    <>
+                      <img src={form.image_url} alt="Slide preview" style={{maxWidth: '100%', maxHeight: '280px', objectFit: 'contain', borderRadius: 'var(--admin-radius)', boxShadow: 'var(--admin-shadow)'}} />
+                      <div style={{display: 'flex', gap: '8px', marginTop: '8px'}}>
+                        <button type="button" className="btn btn-secondary btn-sm" onClick={removeImage}>
+                          <Trash2 size={16} /> Remove
+                        </button>
+                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => document.getElementById('hero-image-upload')?.click()}>
+                          <RotateCcw size={16} /> Replace
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div style={{fontSize: '3rem', color: 'var(--admin-text-muted)', marginBottom: '8px'}}><Image size={48} /></div>
+                      <p style={{color: 'var(--admin-text-secondary)', margin: '0 0 16px'}}>Drag & drop or click to upload</p>
+                      <p style={{fontSize: '0.75rem', color: 'var(--admin-text-muted)', margin: 0}}>JPG, PNG, WebP · Max 5 MB · Recommended: 1920×1080</p>
+                      <input id="hero-image-upload" type="file" accept="image/*" className="sr-only" onChange={handleImageUpload} disabled={uploading} />
+                      <label htmlFor="hero-image-upload" className="btn btn-primary" style={{cursor: uploading ? 'not-allowed' : 'pointer'}}>
+                        <Upload size={18} /> {uploading ? `Uploading... ${uploadProgress}%` : 'Choose Image'}
+                      </label>
+                    </>
+                  )}
+                  {uploading && (
+                    <div style={{width: '100%', maxWidth: '300px', marginTop: '8px'}}>
+                      <div style={{height: '6px', background: 'var(--admin-border)', borderRadius: '3px', overflow: 'hidden'}}>
+                        <div style={{width: `${uploadProgress}%`, height: '100%', background: 'var(--admin-primary)', transition: 'width 0.3s ease'}}></div>
+                      </div>
+                      <p style={{fontSize: '0.7rem', color: 'var(--admin-text-muted)', marginTop: '4px', textAlign: 'center'}}>Uploading... {uploadProgress}%</p>
+                    </div>
+                  )}
                 </div>
               </div>
-            ))}
-          </div>
-        )}
+              <div className="form-group">
+                <label className="form-label">Image Name (Internal)</label>
+                <input type="text" className="form-input form-input-md" value={form.image_name} onChange={(e) => setForm({ ...form, image_name: e.target.value })} placeholder="e.g., fresh-fish-hero-01" />
+                <p className="form-hint">Internal name for admin identification only.</p>
+              </div>
+            </div>
+
+            {/* RIGHT COLUMN - Hero Content */}
+            <div className="hero-content-panel" style={{display: 'flex', flexDirection: 'column', gap: '16px'}}>
+              <div className="form-group">
+                <label className="form-label">Main Heading <span style={{color: 'var(--admin-error)'}}>*</span></label>
+                <input type="text" className="form-input form-input-md" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} placeholder="e.g., Fresh from Lake Victoria" required />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Subtitle</label>
+                <input type="text" className="form-input form-input-md" value={form.subtitle} onChange={(e) => setForm({ ...form, subtitle: e.target.value })} placeholder="e.g., FRESH FROM LAKE VICTORIA" />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Description</label>
+                <textarea rows={3} className="form-textarea" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="Supporting text displayed beneath the main heading." />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Slide Order</label>
+                <input type="number" className="form-input form-input-md" value={form.sort_order} onChange={(e) => setForm({ ...form, sort_order: e.target.value })} min="0" />
+                <p className="form-hint">Lower numbers appear first. Use 0 for first position.</p>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Button Text (CTA)</label>
+                <input type="text" className="form-input form-input-md" value={form.cta_label} onChange={(e) => setForm({ ...form, cta_label: e.target.value })} placeholder="e.g., Shop Now" />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Button Destination URL</label>
+                <input type="text" className="form-input form-input-md" value={form.cta_url} onChange={(e) => setForm({ ...form, cta_url: e.target.value })} placeholder="/shop or https://example.com" />
+                <p className="form-hint">Relative path (e.g., /shop) or absolute URL.</p>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Text Alignment</label>
+                <select className="form-select form-input-md" value={form.text_alignment} onChange={(e) => setForm({ ...form, text_alignment: e.target.value })}>
+                  <option value="left">Left</option>
+                  <option value="center">Center</option>
+                  <option value="right">Right</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">Alt Text (Accessibility)</label>
+                <input type="text" className="form-input form-input-md" value={form.alt_text} onChange={(e) => setForm({ ...form, alt_text: e.target.value })} placeholder="Brief description of the image for screen readers" />
+              </div>
+              <div className="form-group">
+                <label className="form-label flex items-center gap-2">
+                  <input type="checkbox" checked={form.is_published} onChange={(e) => setForm({ ...form, is_published: e.target.checked })} className="w-4 h-4 accent-primary" />
+                  Active (visible on homepage)
+                </label>
+              </div>
+              <div className="form-group" style={{display: 'flex', gap: '12px', justifyContent: 'flex-end', paddingTop: '8px', borderTop: '1px solid var(--admin-border)', marginTop: '8px'}}>
+                {editing && <button type="button" className="btn btn-secondary" onClick={reset}>Cancel</button>}
+                <button type="submit" className="btn btn-primary" disabled={uploading}>
+                  {uploading ? 'Uploading...' : (editing ? 'Save Changes' : 'Create Slide')}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
       </div>
+
+      {/* Existing Slides Management - Horizontal Cards */}
+      <div className="card">
+        <div className="card-header">
+          <h3>Existing Hero Slides</h3>
+          <span className="text-tertiary text-sm">{slides.length} slide{slides.length !== 1 ? 's' : ''}</span>
+        </div>
+        <div className="card-body" style={{padding: 0}}>
+          {slides.length === 0 ? (
+            <div className="empty-state" style={{padding: '48px 24px'}}>
+              <Image className="empty-state-icon" size={64} />
+              <h3 className="empty-state-title">No hero slides yet</h3>
+              <p className="empty-state-message">Create your first hero slide using the form above to feature content on the homepage.</p>
+              <button className="btn btn-primary" onClick={reset} style={{marginTop: '16px'}}>
+                <Plus size={18} />
+                Create Slide
+              </button>
+            </div>
+          ) : (
+            <div className="hero-slides-list" style={{display: 'flex', flexDirection: 'column'}}>
+              {slides
+                .slice()
+                .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+                .map((slide) => (
+                  <div key={slide.id} className="hero-slide-row" style={{display: 'flex', alignItems: 'center', gap: '16px', padding: '16px 20px', borderBottom: '1px solid var(--admin-border)', transition: 'background var(--admin-transition)'}}>
+                    {/* Thumbnail */}
+                    <div style={{flexShrink: 0, width: '80px', height: '60px', borderRadius: 'var(--admin-radius)', overflow: 'hidden', background: 'var(--admin-bg)'}}>
+                      <img src={slide.image_url || defaultHero.image_url} alt={slide.alt_text || slide.title || 'Hero slide'} style={{width: '100%', height: '100%', objectFit: 'cover'}} />
+                    </div>
+                    {/* Info */}
+                    <div style={{flex: 1, minWidth: 0}}>
+                      <div style={{display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px'}}>
+                        <span className="font-medium" style={{maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap'}}>{slide.image_name || `Slide #${slide.id}`}</span>
+                        <span className={`badge ${slide.is_published ? 'badge-success' : 'badge-neutral'}`} style={{fontSize: '0.65rem'}}>{slide.is_published ? 'Active' : 'Inactive'}</span>
+                        <span className="badge badge-neutral" style={{fontSize: '0.65rem'}}>Order {slide.sort_order ?? 0}</span>
+                      </div>
+                      <h4 className="font-medium truncate" style={{maxWidth: '500px', marginBottom: '2px'}}>{slide.title || 'Untitled'}</h4>
+                      <p className="text-tertiary text-sm truncate" style={{maxWidth: '500px'}}>{slide.subtitle || slide.description || 'No description'}</p>
+                    </div>
+                    {/* Actions */}
+                    <div style={{display: 'flex', gap: '8px', flexShrink: 0}}>
+                      <button className="btn btn-ghost btn-sm" onClick={() => startEdit(slide)} aria-label="Edit slide">
+                        <Edit size={16} /> Edit
+                      </button>
+                      <button className="btn btn-ghost btn-sm btn-error" onClick={() => void remove(slide.id)} aria-label="Delete slide">
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Messages */}
+      {error && <div className="form-error" role="alert" style={{marginTop: '16px'}}>{error}</div>}
+      {success && <div className="text-success" role="status" style={{marginTop: '16px'}}>{success}</div>}
+    </div>
+  )
+}
+
+function DeliveryLocationsSection() {
+  const [zones, setZones] = useState<DeliveryZone[]>([])
+  const [allDestinations, setAllDestinations] = useState<DeliveryDestination[]>([])
+  const [destinations, setDestinations] = useState<DeliveryDestination[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [activeTab, setActiveTab] = useState<'zones' | 'destinations'>('zones')
+  const [destinationSearch, setDestinationSearch] = useState('')
+  const [destinationStatus, setDestinationStatus] = useState<'all' | 'active' | 'inactive'>('all')
+  const [zoneForm, setZoneForm] = useState<{
+    open: boolean
+    mode: 'add' | 'edit'
+    zone: DeliveryZone | null
+    name: string
+    fee_kes: string
+    minimum_order_amount: string
+    dispatch_hub: string
+    is_active: boolean
+  }>({ open: false, mode: 'add', zone: null, name: '', fee_kes: '', minimum_order_amount: '', dispatch_hub: '', is_active: true })
+  const [destForm, setDestForm] = useState<{
+    open: boolean
+    mode: 'add' | 'edit'
+    dest: DeliveryDestination | null
+    name: string
+    type: string
+    corridor: string
+    address: string
+    zone_id: string
+    is_active: boolean
+  }>({ open: false, mode: 'add', dest: null, name: '', type: 'apartment', corridor: '', address: '', zone_id: '', is_active: true })
+  const [confirm, setConfirm] = useState({ open: false, kind: '' as 'zone' | 'destination', id: 0, name: '' })
+
+  const token = localStorage.getItem('pazuri-admin-token')
+  const authHeaders: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {}
+
+  const load = async () => {
+    setLoading(true)
+    try {
+      const [zRes, dRes] = await Promise.all([
+        fetch(apiUrl('admin/delivery/zones'), { headers: authHeaders }),
+        fetch(apiUrl('admin/delivery/destinations'), { headers: authHeaders }),
+      ])
+      if (!zRes.ok || !dRes.ok) throw new Error('Failed to load delivery locations')
+      setZones((await zRes.json()).zones)
+      const all = (await dRes.json()).destinations
+      setAllDestinations(all)
+      setDestinations(all)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load delivery locations.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => { load() }, [])
+
+  useEffect(() => {
+    const search = destinationSearch.trim().toLowerCase()
+    setDestinations(allDestinations.filter((destination) => {
+      const zone = zones.find((item) => item.id === destination.zone_id)
+      const matchesSearch = !search || [destination.name, destination.corridor, destination.address, zone?.name]
+        .some((value) => String(value || '').toLowerCase().includes(search))
+      const matchesStatus = destinationStatus === 'all'
+        || (destinationStatus === 'active' ? destination.is_active : !destination.is_active)
+      return matchesSearch && matchesStatus
+    }))
+  }, [allDestinations, destinationSearch, destinationStatus, zones])
+
+  const zoneNameFor = (zoneId: number) => zones.find((z) => z.id === zoneId)?.name || ''
+
+  const openAddZone = () => setZoneForm({ open: true, mode: 'add', zone: null, name: '', fee_kes: '', minimum_order_amount: '0', dispatch_hub: '', is_active: true })
+  const openEditZone = (zone: DeliveryZone) => setZoneForm({
+    open: true,
+    mode: 'edit',
+    zone,
+    name: zone.name,
+    fee_kes: String(zone.fee_kes),
+    minimum_order_amount: String(zone.minimum_order_amount ?? 0),
+    dispatch_hub: zone.dispatch_hub,
+    is_active: zone.is_active,
+  })
+  const openAddDest = () => setDestForm({ open: true, mode: 'add', dest: null, name: '', type: 'apartment', corridor: '', address: '', zone_id: String(zones[0]?.id || ''), is_active: true })
+  const openEditDest = (dest: DeliveryDestination) => setDestForm({ open: true, mode: 'edit', dest, name: dest.name, type: dest.type, corridor: dest.corridor || '', address: dest.address, zone_id: String(dest.zone_id), is_active: dest.is_active })
+
+  const saveZone = async () => {
+    if (!zoneForm.name.trim()) return setError('Zone name is required.')
+    const fee = Number(zoneForm.fee_kes)
+    if (!Number.isFinite(fee) || fee < 0) return setError('Enter a valid delivery fee.')
+    const minimumOrder = Number(zoneForm.minimum_order_amount || 0)
+    if (!Number.isFinite(minimumOrder) || minimumOrder < 0) return setError('Enter a valid minimum order amount.')
+    const body = {
+      name: zoneForm.name.trim(),
+      fee_kes: fee,
+      minimum_order_amount: minimumOrder,
+      dispatch_hub: zoneForm.dispatch_hub.trim(),
+      is_active: zoneForm.is_active,
+    }
+    const res = zoneForm.mode === 'add'
+      ? await fetch(apiUrl('admin/delivery/zones'), { method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      : await fetch(apiUrl(`admin/delivery/zones/${zoneForm.zone!.id}`), { method: 'PUT', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    if (!res.ok) return setError('Failed to save zone.')
+    setZoneForm({ open: false, mode: 'add', zone: null, name: '', fee_kes: '', minimum_order_amount: '0', dispatch_hub: '', is_active: true })
+    await load()
+  }
+
+  const saveDest = async () => {
+    if (!destForm.name.trim()) return setError('Destination name is required.')
+    const body = { zone_id: Number(destForm.zone_id), name: destForm.name.trim(), type: destForm.type, corridor: destForm.corridor.trim(), address: destForm.address.trim(), is_active: destForm.is_active }
+    const res = destForm.mode === 'add'
+      ? await fetch(apiUrl('admin/delivery/destinations'), { method: 'POST', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      : await fetch(apiUrl(`admin/delivery/destinations/${destForm.dest!.id}`), { method: 'PUT', headers: { ...authHeaders, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    if (!res.ok) return setError('Failed to save destination.')
+    await load()
+  }
+
+  const delZone = async () => {
+    const res = await fetch(apiUrl(`admin/delivery/zones/${confirm.id}`), { method: 'DELETE', headers: authHeaders })
+    if (!res.ok) return setError('Failed to delete zone.')
+    setConfirm({ open: false, kind: 'zone', id: 0, name: '' })
+    await load()
+  }
+
+  const delDest = async () => {
+    const res = await fetch(apiUrl(`admin/delivery/destinations/${confirm.id}`), { method: 'DELETE', headers: authHeaders })
+    if (!res.ok) return setError('Failed to delete destination.')
+    setConfirm({ open: false, kind: 'destination', id: 0, name: '' })
+    await load()
+  }
+
+  if (loading) return <div className="admin-section" role="status">Loading delivery locations…</div>
+
+  return (
+    <div className="delivery-admin-page">
+      <header className="delivery-page-header">
+        <div>
+          <p className="section-kicker">Operations</p>
+          <h2>Delivery Locations</h2>
+          <p>Manage delivery zones, destinations, fees, and availability.</p>
+        </div>
+        <button type="button" className="btn btn-primary" onClick={activeTab === 'zones' ? openAddZone : openAddDest}>
+          <Plus size={16} />
+          {activeTab === 'zones' ? 'Add Zone' : 'Add Destination'}
+        </button>
+      </header>
+      {error && <div className="form-error" role="alert">{error}</div>}
+      <div className="delivery-summary-grid">
+        <article><span>Total zones</span><strong>{zones.length}</strong></article>
+        <article><span>Registered destinations</span><strong>{allDestinations.length}</strong></article>
+        <article><span>Active zones</span><strong>{zones.filter((zone) => zone.is_active).length}</strong></article>
+        <article><span>Inactive zones</span><strong>{zones.filter((zone) => !zone.is_active).length}</strong></article>
+      </div>
+
+      <div className="delivery-tabs" role="tablist" aria-label="Delivery location sections">
+        <button type="button" role="tab" aria-selected={activeTab === 'zones'} className={activeTab === 'zones' ? 'active' : ''} onClick={() => setActiveTab('zones')}>Delivery Zones</button>
+        <button type="button" role="tab" aria-selected={activeTab === 'destinations'} className={activeTab === 'destinations' ? 'active' : ''} onClick={() => setActiveTab('destinations')}>Registered Destinations</button>
+      </div>
+
+      {activeTab === 'zones' ? (
+        <section className="delivery-panel" role="tabpanel" aria-label="Delivery Zones">
+          <div className="delivery-panel-header">
+            <div><h3>Delivery Zones</h3><p>Configure service areas and delivery charges.</p></div>
+          </div>
+          <div className="delivery-desktop-table admin-table-wrap">
+            <table className="admin-table delivery-table">
+              <thead><tr><th>Zone name</th><th>Destinations</th><th>Fee</th><th>Minimum order</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody>
+                {zones.map((zone) => (
+                  <tr key={zone.id}>
+                    <td><strong>{zone.name}</strong></td>
+                    <td>{allDestinations.filter((destination) => destination.zone_id === zone.id).length}</td>
+                    <td>{formatKsh(zone.fee_kes)}</td>
+                    <td>{formatKsh(zone.minimum_order_amount ?? 0)}</td>
+                    <td><span className={zone.is_active ? 'delivery-status active' : 'delivery-status inactive'}>{zone.is_active ? 'Active' : 'Inactive'}</span></td>
+                    <td>
+                      <div className="delivery-row-actions">
+                        <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditZone(zone)}>Edit</button>
+                        <button type="button" className="btn btn-sm btn-error" onClick={() => setConfirm({ open: true, kind: 'zone', id: zone.id, name: zone.name })}>Delete</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+                {zones.length === 0 && <tr><td colSpan={6}>No zones registered.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <div className="delivery-mobile-list">
+            {zones.map((zone) => (
+              <article className="delivery-mobile-card" key={zone.id}>
+                <div><span>Zone</span><strong>{zone.name}</strong></div>
+                <dl>
+                  <div><dt>Destinations</dt><dd>{allDestinations.filter((destination) => destination.zone_id === zone.id).length}</dd></div>
+                  <div><dt>Fee</dt><dd>{formatKsh(zone.fee_kes)}</dd></div>
+                  <div><dt>Minimum order</dt><dd>{formatKsh(zone.minimum_order_amount ?? 0)}</dd></div>
+                  <div><dt>Status</dt><dd><span className={zone.is_active ? 'delivery-status active' : 'delivery-status inactive'}>{zone.is_active ? 'Active' : 'Inactive'}</span></dd></div>
+                </dl>
+                <div className="delivery-row-actions">
+                  <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditZone(zone)}>Edit</button>
+                  <button type="button" className="btn btn-sm btn-error" onClick={() => setConfirm({ open: true, kind: 'zone', id: zone.id, name: zone.name })}>Delete</button>
+                </div>
+              </article>
+            ))}
+            {zones.length === 0 && <p className="delivery-empty">No zones registered.</p>}
+          </div>
+        </section>
+      ) : (
+        <section className="delivery-panel" role="tabpanel" aria-label="Registered Destinations">
+          <div className="delivery-panel-header delivery-destination-header">
+            <div><h3>Registered Destinations</h3><p>Search locations and assign them to delivery zones.</p></div>
+            <div className="delivery-filters">
+              <label>
+                <span className="sr-only">Search destinations</span>
+                <Search size={16} />
+                <input value={destinationSearch} onChange={(event) => setDestinationSearch(event.target.value)} placeholder="Search destinations" />
+              </label>
+              <select value={destinationStatus} onChange={(event) => setDestinationStatus(event.target.value as 'all' | 'active' | 'inactive')}>
+                <option value="all">All status</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+          <div className="delivery-desktop-table admin-table-wrap">
+            <table className="admin-table delivery-table">
+              <thead><tr><th>Destination</th><th>Delivery zone</th><th>Fee</th><th>Registered</th><th>Status</th><th>Actions</th></tr></thead>
+              <tbody>
+                {destinations.map((destination) => {
+                  const zone = zones.find((item) => item.id === destination.zone_id)
+                  return (
+                    <tr key={destination.id}>
+                      <td><strong>{destination.name}</strong>{destination.corridor && <span className="delivery-cell-subtitle">{destination.corridor}</span>}</td>
+                      <td>{zoneNameFor(destination.zone_id) || '—'}</td>
+                      <td>{zone ? formatKsh(zone.fee_kes) : '—'}</td>
+                      <td>{destination.created_at ? new Date(destination.created_at).toLocaleDateString() : '—'}</td>
+                      <td><span className={destination.is_active ? 'delivery-status active' : 'delivery-status inactive'}>{destination.is_active ? 'Active' : 'Inactive'}</span></td>
+                      <td>
+                        <div className="delivery-row-actions">
+                          <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditDest(destination)}>Edit</button>
+                          <button type="button" className="btn btn-sm btn-error" onClick={() => setConfirm({ open: true, kind: 'destination', id: destination.id, name: destination.name })}>Delete</button>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+                {destinations.length === 0 && <tr><td colSpan={6}>No destinations match this view.</td></tr>}
+              </tbody>
+            </table>
+          </div>
+          <div className="delivery-mobile-list">
+            {destinations.map((destination) => {
+              const zone = zones.find((item) => item.id === destination.zone_id)
+              return (
+                <article className="delivery-mobile-card" key={destination.id}>
+                  <div><span>Destination</span><strong>{destination.name}</strong></div>
+                  <dl>
+                    <div><dt>Zone</dt><dd>{zoneNameFor(destination.zone_id) || '—'}</dd></div>
+                    <div><dt>Fee</dt><dd>{zone ? formatKsh(zone.fee_kes) : '—'}</dd></div>
+                    <div><dt>Registered</dt><dd>{destination.created_at ? new Date(destination.created_at).toLocaleDateString() : '—'}</dd></div>
+                    <div><dt>Status</dt><dd><span className={destination.is_active ? 'delivery-status active' : 'delivery-status inactive'}>{destination.is_active ? 'Active' : 'Inactive'}</span></dd></div>
+                  </dl>
+                  <div className="delivery-row-actions">
+                    <button type="button" className="btn btn-sm btn-secondary" onClick={() => openEditDest(destination)}>Edit</button>
+                    <button type="button" className="btn btn-sm btn-error" onClick={() => setConfirm({ open: true, kind: 'destination', id: destination.id, name: destination.name })}>Delete</button>
+                  </div>
+                </article>
+              )
+            })}
+            {destinations.length === 0 && <p className="delivery-empty">No destinations match this view.</p>}
+          </div>
+        </section>
+      )}
+
+      {zoneForm.open && (
+        <div className="modal-backdrop" onClick={() => setZoneForm({ open: false, mode: 'add', zone: null, name: '', fee_kes: '', minimum_order_amount: '0', dispatch_hub: '', is_active: true })}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>{zoneForm.mode === 'add' ? 'Add Delivery Zone' : 'Edit Delivery Zone'}</h3>
+            <label><span>Zone name</span><input value={zoneForm.name} onChange={(e) => setZoneForm({ ...zoneForm, name: e.target.value })} /></label>
+            <label><span>Delivery fee (KSh)</span><input type="number" value={zoneForm.fee_kes} onChange={(e) => setZoneForm({ ...zoneForm, fee_kes: e.target.value })} /></label>
+            <label><span>Minimum order amount (KSh)</span><input type="number" min="0" value={zoneForm.minimum_order_amount} onChange={(e) => setZoneForm({ ...zoneForm, minimum_order_amount: e.target.value })} /></label>
+            <label><span>Dispatch hub</span><input value={zoneForm.dispatch_hub} onChange={(e) => setZoneForm({ ...zoneForm, dispatch_hub: e.target.value })} /></label>
+            <label><span>Status</span><select value={zoneForm.is_active ? 'active' : 'inactive'} onChange={(e) => setZoneForm({ ...zoneForm, is_active: e.target.value === 'active' })}><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+            <div className="modal-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setZoneForm({ open: false, mode: 'add', zone: null, name: '', fee_kes: '', minimum_order_amount: '0', dispatch_hub: '', is_active: true })}>Cancel</button>
+              <button type="button" className="btn btn-primary" onClick={saveZone}>Save Zone</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {destForm.open && (
+        <div className="modal-backdrop" onClick={() => setDestForm({ open: false, mode: 'add', dest: null, name: '', type: 'apartment', corridor: '', address: '', zone_id: String(zones[0]?.id || ''), is_active: true })}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>{destForm.mode === 'add' ? 'Add Destination' : 'Edit Destination'}</h3>
+            <label><span>Destination name</span><input value={destForm.name} onChange={(e) => setDestForm({ ...destForm, name: e.target.value })} /></label>
+            <label><span>Type</span><select value={destForm.type} onChange={(e) => setDestForm({ ...destForm, type: e.target.value })}>
+              <option>apartment</option><option>estate</option><option>landmark</option><option>commercial_landmark</option><option>mixed_residence</option>
+            </select></label>
+            <label><span>Corridor / area</span><input value={destForm.corridor} onChange={(e) => setDestForm({ ...destForm, corridor: e.target.value })} /></label>
+            <label><span>Address</span><input value={destForm.address} onChange={(e) => setDestForm({ ...destForm, address: e.target.value })} /></label>
+            <label><span>Zone</span><select value={destForm.zone_id} onChange={(e) => setDestForm({ ...destForm, zone_id: e.target.value })}>
+              {zones.map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+            </select></label>
+            <label><span>Status</span><select value={destForm.is_active ? 'active' : 'inactive'} onChange={(e) => setDestForm({ ...destForm, is_active: e.target.value === 'active' })}><option value="active">Active</option><option value="inactive">Inactive</option></select></label>
+            <div className="modal-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setDestForm({ open: false, mode: 'add', dest: null, name: '', type: 'apartment', corridor: '', address: '', zone_id: String(zones[0]?.id || ''), is_active: true })}>Cancel</button>
+              <button type="button" className="btn btn-primary" onClick={saveDest}>Save Destination</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {confirm.open && (
+        <div className="modal-backdrop" onClick={() => setConfirm({ open: false, kind: 'zone', id: 0, name: '' })}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3>Delete {confirm.kind === 'zone' ? 'zone' : 'destination'}?</h3>
+            <p>Deleting <strong>{confirm.name}</strong> cannot be undone. Orders that referenced it keep their records.</p>
+            <div className="modal-actions">
+              <button type="button" className="btn btn-ghost" onClick={() => setConfirm({ open: false, kind: 'zone', id: 0, name: '' })}>Cancel</button>
+              <button type="button" className="btn btn-error" onClick={confirm.kind === 'zone' ? delZone : delDest}>Delete</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
 
 function AdminDashboardPage() {
   const navigate = useNavigate()
-  const [section, setSection] = useState('Overview')
+  const location = useLocation()
+  const requestedOrder = new URLSearchParams(location.search).get('order')
+  const [section, setSection] = useState(requestedOrder ? 'Orders' : 'Overview')
   const [authenticated, setAuthenticated] = useState(false)
   const [authLoading, setAuthLoading] = useState(true)
+  const [authError, setAuthError] = useState('')
+  const [authRetry, setAuthRetry] = useState(0)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => localStorage.getItem('pazuri-admin-sidebar-collapsed') === 'true')
+  const [isMobile, setIsMobile] = useState(() => window.innerWidth <= 760)
+
+  useEffect(() => {
+    const updateResponsiveMode = () => setIsMobile(window.innerWidth <= 760)
+    window.addEventListener('resize', updateResponsiveMode)
+    updateResponsiveMode()
+    return () => window.removeEventListener('resize', updateResponsiveMode)
+  }, [])
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    const previousOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setDrawerOpen(false)
+    }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => {
+      document.body.style.overflow = previousOverflow
+      window.removeEventListener('keydown', closeOnEscape)
+    }
+  }, [drawerOpen])
 
   const toggleAdminNavigation = () => {
-    if (window.innerWidth <= 760) {
+    if (isMobile) {
       setDrawerOpen((open) => !open)
       return
     }
@@ -2991,6 +4638,7 @@ function AdminDashboardPage() {
     const token = localStorage.getItem('pazuri-admin-token')
     if (!token) {
       setAuthenticated(false)
+      setAuthError('')
       setAuthLoading(false)
       return
     }
@@ -3000,80 +4648,144 @@ function AdminDashboardPage() {
         const response = await fetch(apiUrl('auth/me'), {
           headers: { Authorization: `Bearer ${token}` },
         })
-        setAuthenticated(response.ok)
-        if (!response.ok) localStorage.removeItem('pazuri-admin-token')
-      } catch {
+        if (response.status === 401) {
+          localStorage.removeItem('pazuri-admin-token')
+          clearApiCache()
+          setAuthError('')
+          setAuthenticated(false)
+          return
+        }
+        if (!response.ok) throw new Error('Administrator access could not be verified.')
+        setAuthError('')
+        setAuthenticated(true)
+      } catch (error) {
+        setAuthError(error instanceof Error ? error.message : 'Administrator access could not be verified.')
         setAuthenticated(false)
-        localStorage.removeItem('pazuri-admin-token')
       } finally {
         setAuthLoading(false)
       }
     }
 
     verify()
-  }, [])
+  }, [authRetry])
 
-  const handleLogout = async () => {
+  const handleLogout = () => {
     const token = localStorage.getItem('pazuri-admin-token')
-    if (token) {
-      await fetch(apiUrl('auth/logout'), {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-      }).catch(() => undefined)
-    }
     localStorage.removeItem('pazuri-admin-token')
-    navigate('/admin')
+    clearApiCache()
+    navigate('/admin/login')
+    if (token) {
+      authApi.logout(token).catch((logoutError) => {
+        console.error('Administrator session revocation failed during local logout.', logoutError)
+      })
+    }
   }
 
   if (authLoading) return <div className="admin-auth-loading" role="status">Verifying administrator access…</div>
-  if (!authenticated) return <Navigate to="/admin" replace />
+  if (authError) {
+    return (
+      <div className="admin-auth-loading" role="alert">
+        <p>{authError}</p>
+        <button type="button" className="btn btn-secondary" onClick={() => { setAuthLoading(true); setAuthRetry((count) => count + 1) }}>
+          Retry verification
+        </button>
+      </div>
+    )
+  }
+  if (!authenticated) return <Navigate to="/admin/login" replace />
 
   const adminSections = [
     { id: 'Overview', icon: LayoutDashboard, label: 'Overview' },
-    { id: 'Hero Slides', icon: Image, label: 'Hero Section' },
-    { id: 'Products', icon: Package, label: 'Products' },
-    { id: 'POS', icon: CreditCard, label: 'Point of Sale' },
+    { id: 'Hero Section', icon: Image, label: 'Hero Section' },
+    { id: 'Products', icon: Box, label: 'Products' },
     { id: 'Orders', icon: ShoppingBag, label: 'Orders' },
-    { id: 'Offers', icon: Tag, label: 'Offers & Deals' },
-    { id: 'Categories', icon: Package, label: 'Categories' },
-    { id: 'Loyalty', icon: Gift, label: 'Loyalty Customers' },
-    { id: 'Analytics', icon: BarChart2, label: 'Analytics' },
+    { id: 'Offers & Deals', icon: Tag, label: 'Offers & Deals' },
+    { id: 'Categories', icon: Layers, label: 'Categories' },
+    { id: 'Loyalty', icon: Gift, label: 'Loyalty' },
+    { id: 'Blog', icon: Newspaper, label: 'Blog' },
+    { id: 'Analytics', icon: Activity, label: 'Analytics' },
+    { id: 'Delivery Locations', icon: MapPin, label: 'Delivery Locations' },
     { id: 'Settings', icon: Settings, label: 'Settings' },
   ]
 
   return (
-    <div className={`admin-shell-layout${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
-      <aside className={`admin-sidebar${drawerOpen ? ' drawer-open' : ''}`} id="admin-navigation">
-        <div className="brand-block admin-brand-block"><PazuriBrand iconSize={52} /></div>
+    <div className={`admin-shell${sidebarCollapsed ? ' sidebar-collapsed' : ''}`}>
+      <aside className={`admin-sidebar${drawerOpen ? ' drawer-open' : ''}`} id="admin-navigation" aria-label="Admin navigation">
+        <div className="brand-block admin-brand-block"><PazuriBrand iconSize={48} /></div>
         <nav className="sidebar-nav" aria-label="Admin sections">
-          {adminSections.map((item) => (
+          <div className="sidebar-nav-group">
+            <span className="sidebar-group-label">Main</span>
+            {adminSections.slice(0, 5).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={section === item.id ? 'sidebar-link active' : 'sidebar-link'}
+                aria-label={item.label}
+                title={sidebarCollapsed ? item.label : undefined}
+                onClick={() => { setSection(item.id); setDrawerOpen(false) }}
+              >
+                <item.icon size={20} />
+                <span>{item.label}</span>
+              </button>
+            ))}
             <button
-              key={item.id}
               type="button"
-              className={section === item.id ? 'sidebar-link active' : 'sidebar-link'}
-              aria-label={item.label}
-              title={sidebarCollapsed ? item.label : undefined}
-              onClick={() => { setSection(item.id); setDrawerOpen(false) }}
+              className={section === 'Cooked Fish & Kraft Kitchen' ? 'sidebar-link active' : 'sidebar-link'}
+              aria-label="Cooked Fish & Kraft Kitchen"
+              title={sidebarCollapsed ? 'Cooked Fish & Kraft Kitchen' : undefined}
+              onClick={() => { setSection('Cooked Fish & Kraft Kitchen'); setDrawerOpen(false) }}
             >
-              <item.icon size={20} />
-              <span>{item.label}</span>
+              <ShoppingBag size={20} />
+              <span>Cooked Fish &amp; Kraft Kitchen</span>
             </button>
-          ))}
+          </div>
+          <div className="sidebar-nav-group">
+            <span className="sidebar-group-label">Content</span>
+            {adminSections.slice(5, 8).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={section === item.id ? 'sidebar-link active' : 'sidebar-link'}
+                aria-label={item.label}
+                title={sidebarCollapsed ? item.label : undefined}
+                onClick={() => { setSection(item.id); setDrawerOpen(false) }}
+              >
+                <item.icon size={20} />
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
+          <div className="sidebar-nav-group">
+            <span className="sidebar-group-label">Settings</span>
+            {adminSections.slice(8).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={section === item.id ? 'sidebar-link active' : 'sidebar-link'}
+                aria-label={item.label}
+                title={sidebarCollapsed ? item.label : undefined}
+                onClick={() => { setSection(item.id); setDrawerOpen(false) }}
+              >
+                <item.icon size={20} />
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </div>
           <button key="Logout" type="button" className="sidebar-link logout-link" aria-label="Logout" title={sidebarCollapsed ? 'Logout' : undefined} onClick={handleLogout}>
             <LogOutIcon size={20} />
             <span>Logout</span>
           </button>
         </nav>
       </aside>
-      {drawerOpen && <button type="button" className="admin-drawer-overlay open" aria-label="Close admin navigation" onClick={() => setDrawerOpen(false)} />}
+      <button type="button" className={`admin-drawer-overlay${drawerOpen ? ' open' : ''}`} aria-label="Close admin navigation" onClick={() => setDrawerOpen(false)} />
 
       <main className="admin-main-panel">
         <header className="admin-topbar">
           <button
             type="button"
             className="admin-menu-button"
-            aria-label={window.innerWidth <= 760 ? (drawerOpen ? 'Close admin navigation' : 'Open admin navigation') : (sidebarCollapsed ? 'Expand admin sidebar' : 'Collapse admin sidebar')}
-            aria-expanded={window.innerWidth <= 760 ? drawerOpen : !sidebarCollapsed}
+            aria-label={isMobile ? (drawerOpen ? 'Close admin navigation' : 'Open admin navigation') : (sidebarCollapsed ? 'Expand admin sidebar' : 'Collapse admin sidebar')}
+            aria-expanded={isMobile ? drawerOpen : !sidebarCollapsed}
             aria-controls="admin-navigation"
             onClick={toggleAdminNavigation}
           >
@@ -3084,31 +4796,33 @@ function AdminDashboardPage() {
             <h1 className="admin-topbar-title">{section}</h1>
           </div>
           <div className="admin-topbar-actions">
+            <button type="button" className="btn btn-ghost admin-topbar-btn" onClick={() => window.print()} aria-label="Print current section">
+              <Printer size={18} />
+              <span>Print</span>
+            </button>
             <button type="button" className="btn btn-ghost admin-topbar-btn" onClick={() => navigate('/')}>
               <Home size={18} />
-              Storefront
+              <span>Storefront</span>
             </button>
           </div>
         </header>
 
         <div className="admin-content-panel">
-          {section === 'Overview' && <OverviewSection />}
-          {section === 'Hero Slides' && <HeroSlidesSection />}
-          {section === 'Products' && <ProductsSection />}
-          {section === 'Inventory' && <ProductsSection />}
-          {section === 'Orders' && <OrdersSection />}
-          {section === 'Orders & Tracking' && <OrdersSection />}
-          {section === 'POS' && <PosSection />}
-          {section === 'Offers' && <OffersSection />}
-          {section === 'Deals' && <DealsSection />}
-          {section === 'Categories' && <CategoriesSection />}
-          {section === 'Loyalty' && <LoyaltyEnrollmentSection />}
-          {section === 'WhatsApp' && <WhatsAppSection />}
-          {section === 'Reports' && <ReportsSection />}
-          {section === 'Analytics' && <AnalyticsSection />}
-          {section === 'Settings' && <SettingsSection />}
-          {section === 'Profile' && <AdminProfileSection />}
-        {section === 'Profile' && <AdminProfileSection />}
+          <section className="admin-section">
+            {section === 'Overview' && <OverviewSection />}
+            {section === 'Hero Section' && <HeroSlidesSection />}
+            {(section === 'Products' || APPROVED_PRODUCT_CATEGORIES.includes(section as typeof APPROVED_PRODUCT_CATEGORIES[number])) && (
+              <ProductsSection initialCategory={section === 'Products' ? undefined : section} />
+            )}
+            {section === 'Orders' && <OrdersSection />}
+            {section === 'Offers & Deals' && <OffersSection />}
+            {section === 'Categories' && <CategoriesSection onManageProducts={(category) => setSection(category.name)} />}
+            {section === 'Loyalty' && <LoyaltyEnrollmentSection />}
+            {section === 'Blog' && <BlogAdminSection />}
+            {section === 'Analytics' && <AnalyticsSection />}
+            {section === 'Delivery Locations' && <DeliveryLocationsSection />}
+            {section === 'Settings' && <SettingsSection />}
+          </section>
         </div>
       </main>
     </div>
@@ -3229,11 +4943,269 @@ function LoyaltyEnrollmentSection() {
 }
 
 // ============================================================
+// BLOG ADMIN SECTION
+// ============================================================
+
+interface BlogArticle {
+  id: number;
+  title: string;
+  slug: string;
+  category: string;
+  excerpt: string;
+  content: string;
+  featured_image: string;
+  is_published: boolean;
+  published_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function BlogAdminSection() {
+  const [articles, setArticles] = useState<BlogArticle[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [editing, setEditing] = useState<BlogArticle | null>(null)
+  const [form, setForm] = useState({
+    title: '',
+    category: '',
+    excerpt: '',
+    content: '',
+    featured_image: '',
+    is_published: false,
+  })
+  const [showContent, setShowContent] = useState(false)
+
+  const load = async () => {
+    const token = localStorage.getItem('pazuri-admin-token')
+    if (!token) throw new Error('Administrator session is missing.')
+    try {
+      const response = await adminApi.blog.list(token)
+      setArticles(response.articles || [])
+      setError('')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load blog articles.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    load().catch((e) => setError(e instanceof Error ? e.message : 'Failed to load'))
+  }, [])
+
+  const reset = () => {
+    setEditing(null)
+    setForm({ title: '', category: '', excerpt: '', content: '', featured_image: '', is_published: false })
+    setShowContent(false)
+  }
+
+  const handleImageUpload = async (file: File) => {
+    const token = localStorage.getItem('pazuri-admin-token')
+    if (!token) return
+    try {
+      const result = await adminApi.blog.upload(token, file)
+      setForm(prev => ({ ...prev, featured_image: result.url }))
+    } catch (err) {
+      window.alert(err instanceof Error ? err.message : 'Upload failed')
+    }
+  }
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    setError('')
+    const token = localStorage.getItem('pazuri-admin-token')
+    if (!token) {
+      setError('Administrator session is missing.')
+      return
+    }
+    try {
+      const slug = form.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/(^-|-$)/g, '')
+      const payload = { ...form, slug }
+      if (editing) {
+        await adminApi.blog.update(token, editing.id, payload)
+      } else {
+        await adminApi.blog.create(token, payload)
+      }
+      reset()
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save article.')
+    }
+  }
+
+  const remove = async (id: number) => {
+    if (!window.confirm('Delete this article?')) return
+    const token = localStorage.getItem('pazuri-admin-token')
+    if (!token) return
+    try {
+      await adminApi.blog.delete(token, id)
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete article.')
+    }
+  }
+
+  return (
+    <div className="admin-section">
+      <div className="page-header">
+        <div className="page-header-content">
+          <p className="section-kicker">Content</p>
+          <h1 className="page-title">Blog Management</h1>
+          <p className="page-subtitle">Create and manage blog articles for the Pazuri Fish Journal</p>
+        </div>
+        <div className="page-header-actions">
+          <button className="btn btn-primary" onClick={() => { reset(); setShowContent(true); }}>
+            <Plus size={18} />
+            Add Article
+          </button>
+        </div>
+      </div>
+
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {loading ? <div className="loading-state"><div className="loading-spinner" /> Loading articles…</div> : (
+        <>
+          {articles.length === 0 ? (
+            <div className="empty-state">
+              <FileText className="empty-state-icon" size={64} />
+              <h3 className="empty-state-title">No articles yet</h3>
+              <p className="empty-state-message">Create your first blog article to share news, recipes, and updates with customers.</p>
+              <button className="btn btn-primary" onClick={() => { reset(); setShowContent(true); }}>
+                <Plus size={18} />
+                Create Article
+              </button>
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Title</th>
+                    <th>Category</th>
+                    <th>Status</th>
+                    <th>Published</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {articles.map((article) => (
+                    <tr key={article.id}>
+                      <td>
+                        <div style={{ maxWidth: '300px' }}>
+                          <p className="font-medium truncate">{article.title}</p>
+                          <p className="text-tertiary text-sm truncate">{article.excerpt}</p>
+                        </div>
+                      </td>
+                      <td>
+                        <span className="badge badge-neutral">{article.category || 'General'}</span>
+                      </td>
+                      <td>
+                        <span className={article.is_published ? 'badge badge-success' : 'badge badge-warning'}>
+                          {article.is_published ? 'Published' : 'Draft'}
+                        </span>
+                      </td>
+                      <td>{article.published_at ? new Date(article.published_at).toLocaleDateString() : '—'}</td>
+                      <td>
+                        <div className="flex gap-2">
+                          <button
+                            className="table-action-btn"
+                            onClick={() => {
+                              setEditing(article)
+                              setForm({
+                                title: article.title,
+                                category: article.category,
+                                excerpt: article.excerpt,
+                                content: article.content,
+                                featured_image: article.featured_image,
+                                is_published: article.is_published,
+                              })
+                              setShowContent(true)
+                            }}
+                          >
+                            <Edit size={16} /> Edit
+                          </button>
+                          <button
+                            className="table-action-btn delete"
+                            onClick={() => void remove(article.id)}
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+
+      {editing || showContent ? (
+        <div className="modal-backdrop" onClick={reset} role="dialog" aria-modal="true" aria-labelledby="blog-modal-title">
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2 id="blog-modal-title" className="modal-title">{editing ? 'Edit Article' : 'Create Article'}</h2>
+              <button className="modal-close" onClick={reset} aria-label="Close">
+                <X size={20} />
+              </button>
+            </div>
+            <form onSubmit={submit} className="modal-body">
+              <div className="form-group">
+                <label className="form-label">Title *</label>
+                <input type="text" className="form-input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Category</label>
+                <input type="text" className="form-input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="e.g., Recipes, News, Tips" />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Featured Image</label>
+                <div className="flex gap-2 flex-wrap">
+                  <input type="text" className="form-input flex-1" value={form.featured_image} onChange={(e) => setForm({ ...form, featured_image: e.target.value })} placeholder="Image URL" />
+                  <label className="btn btn-secondary">
+                    <Upload size={18} />
+                    Upload
+                    <input type="file" accept="image/*" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) handleImageUpload(f) }} />
+                  </label>
+                </div>
+                {form.featured_image && <img src={form.featured_image} alt="Preview" className="mt-2 h-32 w-auto object-cover rounded-lg" />}
+              </div>
+              <div className="form-group">
+                <label className="form-label">Excerpt *</label>
+                <textarea rows={2} className="form-textarea" value={form.excerpt} onChange={(e) => setForm({ ...form, excerpt: e.target.value })} required placeholder="Short summary for listings" />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Content *</label>
+                <textarea rows={10} className="form-textarea" value={form.content} onChange={(e) => setForm({ ...form, content: e.target.value })} required placeholder="Full article content (Markdown supported)" />
+              </div>
+              <div className="form-group">
+                <label className="form-label flex items-center gap-2">
+                  <input type="checkbox" checked={form.is_published} onChange={(e) => setForm({ ...form, is_published: e.target.checked })} className="w-4 h-4 accent-primary" />
+                  Publish immediately
+                </label>
+              </div>
+              <div className="modal-footer">
+                <button type="button" className="btn btn-secondary" onClick={reset}>Cancel</button>
+                <button type="submit" className="btn btn-primary">{editing ? 'Save Article' : 'Create Article'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+// ============================================================
 // CUSTOMER LOYALTY DASHBOARD
 // ============================================================
 
 function LoyaltyDashboardPage() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [step, setStep] = useState<'welcome' | 'register' | 'setup' | 'dashboard' | 'terms'>('welcome')
   const [phone, setPhone] = useState('')
   const [pin, setPin] = useState('')
@@ -3255,6 +5227,93 @@ function LoyaltyDashboardPage() {
   const [hasConsented, setHasConsented] = useState(false)
   const [terms, setTerms] = useState<LoyaltyTerms | null>(null)
   const [showTerms, setShowTerms] = useState(false)
+  const [pinAttempts, setPinAttempts] = useState(0)
+  const [pinLockUntil, setPinLockUntil] = useState<number | null>(null)
+
+  const MAX_PIN_ATTEMPTS = 5
+  const PIN_LOCK_DURATION = 15 * 60 * 1000 // 15 minutes
+  const INACTIVITY_TIMEOUT = 5 * 60 * 1000 // 5 minutes
+
+  const isPinLocked = Boolean(pinLockUntil && Date.now() < pinLockUntil)
+
+  const lockRewardsSession = useCallback(() => {
+    if (token) {
+      void fetch(apiUrl('loyalty/logout'), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined)
+    }
+    sessionStorage.removeItem('pazuri-loyalty-token')
+    setToken(null)
+    setAccount(null)
+    setSettings(null)
+    setTransactions([])
+    setHasConsented(false)
+    setShowTerms(false)
+    setShowPinChange(false)
+    setPin('')
+    setPinConfirmation('')
+    setCurrentPin('')
+    setStep('welcome')
+  }, [token])
+
+  const validateSession = useCallback(async (authToken: string) => {
+    try {
+      const response = await fetch(apiUrl('loyalty/me'), {
+        headers: { Authorization: `Bearer ${authToken}` },
+      })
+      return response.ok
+    } catch {
+      return false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (step !== 'dashboard') return
+    let inactivityTimer = window.setTimeout(lockRewardsSession, INACTIVITY_TIMEOUT)
+    const resetInactivity = () => {
+      window.clearTimeout(inactivityTimer)
+      inactivityTimer = window.setTimeout(lockRewardsSession, INACTIVITY_TIMEOUT)
+    }
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') lockRewardsSession()
+    }
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown', 'mousemove', 'touchstart']
+    events.forEach((eventName) => window.addEventListener(eventName, resetInactivity))
+    document.addEventListener('visibilitychange', handleVisibility)
+    window.addEventListener('pagehide', lockRewardsSession)
+    return () => {
+      window.clearTimeout(inactivityTimer)
+      events.forEach((eventName) => window.removeEventListener(eventName, resetInactivity))
+      document.removeEventListener('visibilitychange', handleVisibility)
+      window.removeEventListener('pagehide', lockRewardsSession)
+    }
+  }, [step, lockRewardsSession])
+
+  useEffect(() => {
+    return () => {
+      if (step === 'dashboard') lockRewardsSession()
+    }
+  }, [location.pathname, lockRewardsSession, step])
+
+  // Validate token on mount and periodically when on dashboard
+  useEffect(() => {
+    if (step !== 'dashboard' || !token) return
+    let mounted = true
+    const validate = async () => {
+      const isValid = await validateSession(token)
+      if (mounted && !isValid) {
+        lockRewardsSession()
+      }
+    }
+    validate()
+    const interval = window.setInterval(validate, 60 * 1000) // Check every minute
+    return () => {
+      mounted = false
+      window.clearInterval(interval)
+    }
+  }, [step, token, lockRewardsSession, validateSession])
+
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
 
   // Format phone for display (mask middle digits)
@@ -3275,6 +5334,11 @@ function LoyaltyDashboardPage() {
       setError('Enter your 4-digit PIN.')
       return
     }
+    if (isPinLocked) {
+      const minutesLeft = Math.ceil((pinLockUntil! - Date.now()) / 60000)
+      setError(`Too many failed attempts. Try again in ${minutesLeft} minute(s).`)
+      return
+    }
     setLoading(true)
     setError('')
     setNotice('')
@@ -3285,15 +5349,29 @@ function LoyaltyDashboardPage() {
         body: JSON.stringify({ phone, pin }),
       })
       const payload = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(payload.error || 'Phone number or PIN is incorrect.')
-      sessionStorage.setItem('pazuri-loyalty-token', payload.token)
-      setToken(payload.token)
-      setAccount(payload.account)
-      setSettings(payload.settings)
-      setHasConsented(Boolean(payload.has_consented))
-      setPin('')
-      await loadTransactions(payload.token, 1)
-      setStep('dashboard')
+      if (!response.ok) {
+        const newAttempts = pinAttempts + 1
+        setPinAttempts(newAttempts)
+        if (newAttempts >= MAX_PIN_ATTEMPTS) {
+          setPinLockUntil(Date.now() + PIN_LOCK_DURATION)
+          setError(`Too many failed attempts. Account locked for 15 minutes.`)
+        } else {
+          const remaining = MAX_PIN_ATTEMPTS - newAttempts
+          throw new Error(payload.error || `Incorrect PIN. ${remaining} attempt(s) remaining.`)
+        }
+      } else {
+        // Reset attempts on successful login
+        setPinAttempts(0)
+        setPinLockUntil(null)
+        sessionStorage.setItem('pazuri-loyalty-token', payload.token)
+        setToken(payload.token)
+        setAccount(payload.account)
+        setSettings(payload.settings)
+        setHasConsented(Boolean(payload.has_consented))
+        setPin('')
+        await loadTransactions(payload.token, 1)
+        setStep('dashboard')
+      }
     } catch (loginError) {
       setError(loginError instanceof Error ? loginError.message : 'Phone number or PIN is incorrect.')
     } finally {
@@ -3365,6 +5443,8 @@ function LoyaltyDashboardPage() {
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.error || 'Unable to set your PIN.')
+      setPinAttempts(0)
+      setPinLockUntil(null)
       setPin('')
       setPinConfirmation('')
       setEnrollmentCode('')
@@ -3407,6 +5487,8 @@ function LoyaltyDashboardPage() {
       })
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) throw new Error(payload.error || 'Unable to change your PIN.')
+      setPinAttempts(0)
+      setPinLockUntil(null)
       setCurrentPin('')
       setPin('')
       setPinConfirmation('')
@@ -3438,30 +5520,8 @@ function LoyaltyDashboardPage() {
   }, [])
 
   useEffect(() => {
-    const savedToken = sessionStorage.getItem('pazuri-loyalty-token')
-    if (!savedToken) return
-    let active = true
-    const restoreSession = async () => {
-      try {
-        const response = await fetch(apiUrl('loyalty/account'), {
-          headers: { Authorization: `Bearer ${savedToken}` },
-        })
-        const payload = await response.json().catch(() => ({}))
-        if (!response.ok) throw new Error(payload.error || 'Session expired.')
-        if (!active) return
-        setToken(savedToken)
-        setAccount(payload.account)
-        setSettings(payload.settings)
-        setHasConsented(Boolean(payload.has_consented))
-        setStep('dashboard')
-        await loadTransactions(savedToken, 1)
-      } catch {
-        sessionStorage.removeItem('pazuri-loyalty-token')
-      }
-    }
-    void restoreSession()
-    return () => { active = false }
-  }, [loadTransactions])
+    sessionStorage.removeItem('pazuri-loyalty-token')
+  }, [])
 
   const handleLogout = () => {
     setShowLogoutConfirm(true)
@@ -3615,10 +5675,21 @@ function LoyaltyDashboardPage() {
             value={pin}
             onChange={(event) => setPin(event.target.value.replace(/\D/g, '').slice(0, 4))}
             required
+            disabled={isPinLocked}
           />
+          {isPinLocked && (
+            <p className="form-error" role="alert">
+              Account temporarily locked. Please wait before trying again.
+            </p>
+          )}
+          {!isPinLocked && pinAttempts > 0 && (
+            <p className="form-hint" role="status">
+              {MAX_PIN_ATTEMPTS - pinAttempts} attempt(s) remaining before lockout.
+            </p>
+          )}
           {error && <p className="form-error" role="alert">{error}</p>}
           {notice && <p className="text-success" role="status">{notice}</p>}
-          <Button type="submit" fullWidth size="lg" loading={loading}>
+          <Button type="submit" fullWidth size="lg" loading={loading} disabled={isPinLocked}>
             {loading ? 'Signing in…' : 'Sign in'}
           </Button>
         </form>
@@ -4195,6 +6266,7 @@ function OrderTrackingPage() {
   }, [routeTrackingNumber])
 
   const activeStage = order ? getStageFromStatus(order.status) : -1
+  const currentStage = order ? CUSTOMER_STAGES[getStageFromStatus(order.status)] : null
 
   // Check for reduced motion preference
   const prefersReducedMotion = typeof window !== 'undefined' &&
@@ -4229,9 +6301,10 @@ function OrderTrackingPage() {
           </header>
           {/* Order Summary */}
           <div className="tracking-summary">
+            <div><span>Order reference</span><strong>{order.order_number || order.tracking_number}</strong></div>
             <div><span>Tracking number</span><strong>{order.tracking_number}</strong></div>
             <div><span>Order date</span><strong>{order.order_date ? new Date(order.order_date).toLocaleString() : 'Not available'}</strong></div>
-            <div><span>Current status</span><strong>{CUSTOMER_STAGES[activeStage]?.label || 'Order Placed'}</strong></div>
+            <div><span>Current status</span><strong>{currentStage?.label || 'Order Placed'}</strong></div>
             <div><span>Total</span><strong>{formatKsh(Number(order.total || 0))}</strong></div>
           </div>
 
@@ -4334,6 +6407,12 @@ function OrderTrackingPage() {
                 )}
                 {order.delivery_address && (
                   <div><span>Address</span><strong>{order.delivery_address}</strong></div>
+                )}
+                {order.additional_location_details && (
+                  <div><span>Location</span><strong>{order.additional_location_details}</strong></div>
+                )}
+                {order.building_location_details && (
+                  <div><span>Building / Apartment / House</span><strong>{order.building_location_details}</strong></div>
                 )}
                 {order.payment_status && (
                   <div><span>Payment</span><strong className={`payment-status-${order.payment_status.toLowerCase()}`}>{order.payment_status}</strong></div>
@@ -4440,6 +6519,9 @@ function ProductDetailPage() {
   return (
     <div className="product-detail-page">
       <header className="detail-topbar">
+        <button className="detail-back-mobile" onClick={() => navigate('/')} aria-label="Back to store homepage">
+          <ArrowLeft size={20} strokeWidth={2} />
+        </button>
         <div className="brand-block"><PazuriBrand iconSize={52} /></div>
         <Button variant="secondary" onClick={() => navigate('/')}>Back to store</Button>
       </header>
@@ -4563,7 +6645,7 @@ function AdminRegisterPage() {
             <div className="brand-block auth-brand"><PazuriBrand iconSize={52} /></div>
             <h2>Registration Complete</h2>
             <p className="text-tertiary mb-6">Your administrator account has been created. You can now sign in to access the dashboard.</p>
-            <Button variant="primary" size="lg" fullWidth onClick={() => navigate('/admin')}>
+            <Button variant="primary" size="lg" fullWidth onClick={() => navigate('/admin/login')}>
               Sign In
             </Button>
           </div>
@@ -4712,20 +6794,193 @@ function PublicArticlePage() {
   )
 }
 
+type LegalPolicy = {
+  version: string
+  title: string
+  sections: Array<{ title: string; content: string }>
+  review_required?: boolean
+}
+
+const TERMS_POLICY: LegalPolicy = {
+  version: '1.0',
+  title: 'Terms and Conditions',
+  sections: [
+    { title: '1. Introduction and Acceptance', content: 'These Terms and Conditions govern the use of the Pazuri Fish website and the placement of orders. By using the website, creating an account, or submitting an order, you agree to these terms and to any applicable programme rules published by Pazuri Fish.' },
+    { title: '2. Eligibility and Customer Information', content: 'Customers must provide accurate, current and complete contact, payment, delivery and ordering information. You are responsible for keeping your account information and PIN confidential and for promptly reporting suspected unauthorised activity or information discrepancies.' },
+    { title: '3. Products and Product Descriptions', content: 'Product names, photographs, descriptions, weights, sizes and availability are presented to help customers make informed purchasing decisions. Fish is a natural product, so size, appearance, texture, colour and weight may vary from photographs or prior purchases. Where an item is sold by weight or serving size, the actual supplied quantity is confirmed according to the applicable product and order process.' },
+    { title: '4. Pricing and Payments', content: 'Prices are displayed and calculated in Kenyan Shillings (KES). The customer must pay the amount displayed at checkout, including an applicable and confirmed delivery fee. Payment is processed through the payment options made available by Pazuri Fish. M-Pesa or another available payment may require payment verification before it is treated as confirmed. No payment credential or PIN should be shared with Pazuri Fish or other customers.' },
+    { title: '5. Order Placement and Confirmation', content: 'Submitting an order is a request to purchase and does not by itself guarantee acceptance. Pazuri Fish may accept, revise or decline a request because of stock availability, delivery availability, payment verification, or an information issue. Customers receive an order confirmation and may receive status or delivery updates by the contact method associated with the order.' },
+    { title: '6. Product Preparation and Food Safety', content: 'Fish is a natural food product and may contain bones, including small or less visible bones. Customers must carefully inspect portions before consumption, and children should eat fish only under the supervision of a responsible adult. Customers should follow suitable refrigeration, storage, preparation and cooking instructions. Refrigerated or frozen products should be kept under appropriate temperatures and consumed within the period stated or reasonably indicated for the product. If a product appears spoiled, damaged, contaminated or otherwise unsuitable for consumption, stop using it and contact Pazuri Fish promptly. This clause does not exclude Pazuri Fish’s obligations to handle and supply safe, suitable products in accordance with applicable law.' },
+    { title: '7. Delivery and Delivery Locations', content: 'Customers must provide an accurate and accessible delivery location, including the building name, apartment or house number, estate, floor, landmark and any other useful delivery instructions. Delivery times are estimates unless a guaranteed time is expressly confirmed. Delivery charges and delivery zones are displayed according to the applicable delivery information. Customers should provide a working contact number and cooperate with delivery personnel so that the order can be completed safely and promptly.' },
+    { title: '8. Cancellations, Refunds and Complaints', content: 'Questions or complaints about an incorrect, missing, damaged, spoiled or unsuitable product should be reported to Pazuri Fish promptly, with the order reference and relevant photographs or details where available. Pazuri Fish will review the circumstances fairly and offer an appropriate remedy under the circumstances, which may include correction, replacement, refund or another resolution required by law. Applicable statutory consumer rights and Kenyan consumer-protection law remain in force; these terms do not create a general no-refund policy.' },
+    { title: '9. Loyalty and Rewards Programme', content: 'Participation in the Pazuri Rewards programme is subject to the applicable programme rules displayed on the loyalty pages and in the customer account. Customers must register with accurate information. Points are earned, adjusted or redeemed according to the programme rules and verified order information; published settings control the applicable earning and redemption calculation. Material programme changes should be communicated through the website or an appropriate customer-facing channel.' },
+    { title: '10. Customer Responsibilities', content: 'Customers are responsible for reviewing an order before submission, providing accurate contact and delivery information, keeping account credentials secure, and reporting account or order discrepancies promptly. Customers must not misuse the website, interfere with services, submit fraudulent payment information or place an order using another person’s account without authority.' },
+    { title: '11. Privacy and Personal Data', content: 'Pazuri Fish handles customer information according to the Privacy Policy and applicable Kenyan data-protection legislation. The Privacy Policy explains the information collected, the purposes of processing, retention principles and customer rights.' },
+    { title: '12. Website Availability and Security', content: 'Pazuri Fish may update, maintain or temporarily suspend parts of the website for operational, security or technical reasons. Reasonable efforts are made to keep the service available, but uninterrupted operation cannot be guaranteed. This provision does not exclude responsibilities that cannot lawfully be excluded.' },
+    { title: '13. Changes to These Terms', content: 'Pazuri Fish may update these terms as the service or applicable law changes. Updated terms will be published on this page with a revision date. Continued use after a material update may be subject to the then-current acceptance notice.' },
+    { title: '14. Contact and Customer Support', content: 'For order, delivery or account support, use the official Pazuri Fish contact telephone number displayed in the website footer or contact the shop at Soleri Apartments, Shop No. 3, Maboko Road, Langata, Nairobi.' },
+    { title: '15. Governing Law', content: 'These terms are governed by the applicable laws of Kenya, including relevant consumer-protection and data-protection legislation. Any mandatory rights that cannot lawfully be excluded remain unaffected.' },
+  ],
+  review_required: true,
+}
+
+const PRIVACY_POLICY: LegalPolicy = {
+  version: '1.0',
+  title: 'Privacy Policy',
+  sections: [
+    { title: '1. Introduction', content: 'Pazuri Fish collects and handles customer information to process orders, provide delivery and loyalty services, verify payments, support customers and operate the website securely. This policy describes the current privacy practices at a general customer-facing level.' },
+    { title: '2. Information We Collect', content: 'The website and order process may collect a customer name, phone number and email address where supplied; the selected delivery area and landmark; building, apartment, house or other delivery instructions; order and delivery history; payment transaction references and payment statuses; loyalty account and transaction information; and basic technical information needed to operate and protect the site. The live order form does not require an email address.' },
+    { title: '3. How We Use Customer Information', content: 'Information is used to process and confirm orders, calculate and communicate delivery charges, coordinate delivery, verify available payments, send order updates, manage loyalty and prepaid accounts, respond to complaints, prevent fraud or duplicate transactions, maintain account security and improve the website and customer experience.' },
+    { title: '4. Payment Information', content: 'Pazuri Fish uses payment workflows available in the website, including M-Pesa-related records and manual payment verification where required. Customers should not provide a PIN or payment password to the website. Pazuri Fish does not represent that it stores complete card details or card security credentials unless a verified payment integration is introduced and disclosed.' },
+    { title: '5. Sharing Customer Information', content: 'Information may be shared only where necessary with delivery personnel to fulfil an order, payment providers or staff verifying a payment, website hosting or infrastructure providers, and other service providers supporting the operation of the business. Customer information is not sold to third parties for their independent marketing.' },
+    { title: '6. Data Protection and Security', content: 'Pazuri Fish applies reasonable technical and organisational measures appropriate to the information held, including authentication controls, access restrictions and transaction validation. No system can guarantee absolute security. Customers should use unique PINs and avoid sharing account or payment credentials.' },
+    { title: '7. Data Retention', content: 'Customer and transaction information is retained only for as long as reasonably necessary for operational, accounting, contractual, dispute-resolution and legal purposes, or until a valid deletion request is resolved subject to applicable limitations. Final operational retention periods should be confirmed in the business data-retention policy.' },
+    { title: '8. Customer Privacy Rights', content: 'Subject to applicable law and exceptions, customers in Kenya may request access to or correction of their personal information and may object to or request deletion of information. Some information may need to be retained for an active order, payment record, complaint, security investigation or legal obligation.' },
+    { title: '9. Cookies and Website Technologies', content: 'The website may use browser storage and similar technologies to remember the shopping basket, loyalty session, checkout draft and interface preferences. This is not a claim that every browser technology is used for advertising or tracking.' },
+    { title: '10. Children’s Privacy', content: 'Pazuri Fish does not intend to collect personal information directly from children without appropriate lawful authority or consent. Orders and account creation should be completed by an adult or under an appropriate adult-supervised arrangement.' },
+    { title: '11. Third-Party Services', content: 'Third-party service providers may include hosting, database, media storage, delivery, payment or communication services where these are actually configured in production. A public provider list should be updated if the production arrangements materially change.' },
+    { title: '12. Changes to This Policy', content: 'Pazuri Fish may update this policy for operational, legal or security reasons. The revised version and last-updated date will be shown on this page, and material changes may require renewed customer-facing consent where appropriate.' },
+    { title: '13. Contact Information', content: 'For privacy or customer-information requests, use the official Pazuri Fish customer-support telephone number shown in the website footer or visit the shop at Soleri Apartments, Shop No. 3, Maboko Road, Langata, Nairobi.' },
+  ],
+  review_required: true,
+}
+
+function LegalPolicyPage({ kind }: { kind: 'terms' | 'privacy' }) {
+  const policy = kind === 'terms' ? TERMS_POLICY : PRIVACY_POLICY
+  return (
+    <main className="legal-page">
+      <Container>
+        <Link to="/" className="legal-back-link"><ArrowLeft size={16} /> Back to shopping</Link>
+        <article className="legal-document">
+          {policy.review_required ? (
+            <p className="legal-review-notice" role="note">Please have the final wording reviewed by qualified Kenyan legal counsel before treating it as legally approved.</p>
+          ) : null}
+          <p className="legal-version">Version {policy.version} · Last updated 10 December 2026</p>
+          <h1>{policy.title}</h1>
+          {policy.sections.map((section) => (
+            <section key={section.title}>
+              <h2>{section.title}</h2>
+              <p>{section.content}</p>
+            </section>
+          ))}
+          <div className="legal-page-actions">
+            <Link to="/terms-and-conditions" className="secondary-button">Terms and Conditions</Link>
+            <Link to="/privacy-policy" className="secondary-button">Privacy Policy</Link>
+          </div>
+        </article>
+      </Container>
+    </main>
+  )
+}
+
+function LegalConsentGate() {
+  const location = useLocation()
+  const [sessionId] = useState(getLegalSessionId)
+  const [accepted, setAccepted] = useState(false)
+  const [version, setVersion] = useState('')
+  const [checked, setChecked] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
+  const canReadPolicy = location.pathname === '/terms' || location.pathname === '/privacy'
+  const isAdminArea = location.pathname.startsWith('/admin')
+
+  useEffect(() => {
+    if (canReadPolicy || isAdminArea) {
+      setLoading(false)
+      return
+    }
+    let active = true
+    setLoading(true)
+    fetch(apiUrl(`legal/session/status?session_id=${encodeURIComponent(sessionId)}`))
+      .then(async (response) => {
+        const payload = await response.json()
+        if (!response.ok) throw new Error(payload.error || 'Unable to verify policy acceptance.')
+        if (!active) return
+        setAccepted(Boolean(payload.accepted))
+        setVersion(String(payload.terms_version || ''))
+        setError('')
+      })
+      .catch((loadError: unknown) => {
+        if (active) setError(loadError instanceof Error ? loadError.message : 'Unable to verify policy acceptance.')
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => { active = false }
+  }, [canReadPolicy, isAdminArea, retry, sessionId])
+
+  const acceptTerms = async () => {
+    if (!checked || !version || submitting) return
+    setSubmitting(true)
+    setError('')
+    try {
+      const response = await fetch(apiUrl('legal/session/accept'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sessionId, terms_version: version, accepted: true }),
+      })
+      const payload = await response.json()
+      if (!response.ok) throw new Error(payload.error || 'Unable to record acceptance.')
+      setAccepted(true)
+    } catch (acceptError: unknown) {
+      setError(acceptError instanceof Error ? acceptError.message : 'Unable to record acceptance.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  if (canReadPolicy || isAdminArea || accepted) return null
+  return (
+    <div className="legal-gate-backdrop">
+      <section className="legal-gate" role="dialog" aria-modal="true" aria-labelledby="legal-gate-title">
+        <ShieldCheck size={30} aria-hidden="true" />
+        <p className="legal-version">PAZURI FISH · SESSION CONSENT</p>
+        <h1 id="legal-gate-title">Please review our terms</h1>
+        <p>To continue browsing in this session, review and accept the current Terms and Conditions. Your acceptance is recorded with its version and time.</p>
+        <p><Link to="/terms">Read Terms and Conditions</Link> · <Link to="/privacy">Read Privacy Policy</Link></p>
+        {loading ? <p role="status">Checking your consent…</p> : null}
+        {error ? <p className="legal-gate-error" role="alert">{error}</p> : null}
+        {!loading && error ? <button type="button" className="secondary-button" onClick={() => setRetry((count) => count + 1)}>Retry</button> : null}
+        {!loading && !error ? (
+          <>
+            <label className="legal-gate-check">
+              <input type="checkbox" checked={checked} onChange={(event) => setChecked(event.target.checked)} />
+              <span>I have read and agree to the Terms and Conditions.</span>
+            </label>
+            <button type="button" className="primary-button" disabled={!checked || submitting} onClick={() => void acceptTerms()}>
+              {submitting ? 'Recording…' : 'Accept and continue'}
+            </button>
+          </>
+        ) : null}
+      </section>
+    </div>
+  )
+}
+
 function AppRoot() {
   return (
     <BrowserRouter>
+      <PrivacyConsent />
       <Routes>
         <Route path="/" element={<StorefrontPage />} />
+        <Route path="/terms" element={<LegalPolicyPage kind="terms" />} />
+        <Route path="/privacy" element={<LegalPolicyPage kind="privacy" />} />
+        <Route path="/terms-and-conditions" element={<LegalPolicyPage kind="terms" />} />
+        <Route path="/privacy-policy" element={<LegalPolicyPage kind="privacy" />} />
         <Route path="/categories" element={<Navigate to="/#categories" replace />} />
         <Route path="/shop" element={<Navigate to="/shop/raw-fish-butchery" replace />} />
         <Route path="/products/:productId" element={<ProductDetailPage />} />
         <Route path="/loyalty" element={<Suspense fallback={<div className="empty-state" role="status"><p>Loading loyalty…</p></div>}><LazyLoyaltyPage /></Suspense>} />
+        <Route path="/account" element={<Suspense fallback={<div className="empty-state" role="status"><p>Loading account…</p></div>}><LazyLoyaltyPage /></Suspense>} />
+        <Route path="/rewards" element={<Navigate to="/loyalty" replace />} />
         <Route path="/blog" element={<PublicBlogPage />} />
         <Route path="/blog/:slug" element={<PublicArticlePage />} />
-        <Route path="/admin" element={<AdminLoginPage />} />
+        <Route path="/admin" element={<AdminDashboardPage />} />
+        <Route path="/admin/dashboard" element={<Navigate to="/admin" replace />} />
+        <Route path="/admin/login" element={<AdminLoginPage />} />
         <Route path="/admin/register" element={<AdminRegisterPage />} />
-        <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
         <Route path="/track" element={<OrderTrackingPage />} />
         <Route path="/track/:trackingNumber" element={<OrderTrackingPage />} />
         <Route path="/shop/:categorySlug" element={<Suspense fallback={<div className="empty-state" role="status"><p>Loading category…</p></div>}><LazyCategoryShopPage /></Suspense>} />
@@ -4756,12 +7011,12 @@ function WhatsAppSection() {
     </div>
   )
 }
-function ReportsSection() {
+function AnalyticsSection() {
   return (
     <div className="section">
       <div className="page-header">
         <div>
-          <p className="section-kicker">Reports</p>
+          <p className="section-kicker">Analytics</p>
           <h1 className="page-title">Reports & Analytics</h1>
         </div>
       </div>
@@ -4772,19 +7027,44 @@ function ReportsSection() {
   )
 }
 function SettingsSection() {
+  const [adminToken] = useState(() => localStorage.getItem('pazuri-admin-token') || '')
   const [profile, setProfile] = useState({ full_name: '', email: '', role: '' })
   const [passwords, setPasswords] = useState({ current_password: '', new_password: '' })
   const [message, setMessage] = useState('')
+  const [settingsError, setSettingsError] = useState('')
+  const [savingBusinessSettings, setSavingBusinessSettings] = useState(false)
   const [business, setBusiness] = useState({ business_name: '', contact_phone: '', contact_email: '', business_location: '', delivery_information: '', opening_hours: '', website_announcement: '', currency: 'KES', delivery_fee: '0' })
+  const [businessHours, setBusinessHours] = useState(defaultBusinessSchedule)
+  const [orderingEnabled, setOrderingEnabled] = useState(true)
+  const [shopStatusOverride, setShopStatusOverride] = useState<'AUTO' | 'OPEN' | 'CLOSED'>('AUTO')
 
   useEffect(() => {
     const token = localStorage.getItem('pazuri-admin-token')
-    fetch(apiUrl('auth/me'), { headers: { Authorization: `Bearer ${token}` } })
-      .then((response) => response.ok ? response.json() : { user: null })
-      .then((payload) => setProfile(payload.user || { full_name: '', email: '', role: '' }))
-    fetch(apiUrl('admin/settings'), { headers: { Authorization: `Bearer ${token}` } })
-      .then((response) => response.ok ? response.json() : { settings: {} })
-      .then((payload) => setBusiness((current) => ({ ...current, ...payload.settings })))
+    const headers = { Authorization: `Bearer ${token}` }
+    Promise.all([
+      fetch(apiUrl('auth/me'), { headers }),
+      fetch(apiUrl('admin/settings'), { headers }),
+    ]).then(async ([profileResponse, settingsResponse]) => {
+      if (!profileResponse.ok || !settingsResponse.ok) throw new Error('Unable to load administrator settings.')
+      const [profilePayload, settingsPayload] = await Promise.all([profileResponse.json(), settingsResponse.json()])
+      setProfile(profilePayload.user || { full_name: '', email: '', role: '' })
+      const settings = settingsPayload.settings || {}
+      setBusiness((current) => ({ ...current, ...settings }))
+      try {
+        const parsedHours = typeof settings.business_hours === 'string'
+          ? JSON.parse(settings.business_hours)
+          : settings.business_hours
+        if (parsedHours) setBusinessHours(parsedHours)
+      } catch {
+        throw new Error('Saved business hours are invalid. Correct them before saving.')
+      }
+      setOrderingEnabled(settings.ordering_enabled !== 'false')
+      setShopStatusOverride(['AUTO', 'OPEN', 'CLOSED'].includes(settings.shop_status_override)
+        ? settings.shop_status_override
+        : 'AUTO')
+    }).catch((loadError: unknown) => {
+      setSettingsError(loadError instanceof Error ? loadError.message : 'Unable to load administrator settings.')
+    })
   }, [])
 
   const changePassword = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -4845,20 +7125,84 @@ function SettingsSection() {
         <h3 className="text-lg font-medium mb-6">Business settings</h3>
         <form className="grid grid-cols-1 md:grid-cols-2 gap-4" onSubmit={async (event) => {
           event.preventDefault()
-          const token = localStorage.getItem('pazuri-admin-token')
-          const response = await fetch(apiUrl('admin/settings'), {
-            method: 'PUT',
-            headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify(business),
-          })
-          const payload = await response.json().catch(() => ({}))
-          setMessage(response.ok ? 'Business settings saved.' : payload.error || 'Unable to save settings.')
+          setSettingsError('')
+          setMessage('')
+          setSavingBusinessSettings(true)
+          try {
+            const token = localStorage.getItem('pazuri-admin-token')
+            if (!token) throw new Error('Administrator session is missing.')
+            const response = await fetch(apiUrl('admin/settings'), {
+              method: 'PUT',
+              headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                ...business,
+                business_hours: JSON.stringify(businessHours),
+                ordering_enabled: String(orderingEnabled),
+                shop_status_override: shopStatusOverride,
+              }),
+            })
+            const payload = await response.json().catch(() => ({}))
+            if (!response.ok) throw new Error(payload.error || 'Unable to save settings.')
+            setSettingsError('')
+            setMessage('Business settings saved.')
+          } catch (saveError) {
+            setSettingsError(saveError instanceof Error ? saveError.message : 'Unable to save settings.')
+          } finally {
+            setSavingBusinessSettings(false)
+          }
         }}>
+          {settingsError && <p className="form-error md:col-span-2" role="alert">{settingsError}</p>}
           <Input label="Business name" value={business.business_name} onChange={(e) => setBusiness({...business, business_name: e.target.value})} />
           <Input label="Contact phone" value={business.contact_phone} onChange={(e) => setBusiness({...business, contact_phone: e.target.value})} />
           <Input label="Contact email" value={business.contact_email} onChange={(e) => setBusiness({...business, contact_email: e.target.value})} />
           <Input label="Business location" value={business.business_location} onChange={(e) => setBusiness({...business, business_location: e.target.value})} />
-          <Input label="Opening hours" value={business.opening_hours} onChange={(e) => setBusiness({...business, opening_hours: e.target.value})} />
+          <div className="md:col-span-2">
+            <h4>Weekly business hours (Africa/Nairobi)</h4>
+            <div className="business-hours-editor">
+              {businessWeekdays.map((day) => {
+                const key = day.toLowerCase()
+                const hours = businessHours[key] || { open: '09:00', close: '21:00' }
+                return (
+                  <div className="business-hours-editor-row" key={key}>
+                    <strong>{day}</strong>
+                    <Input
+                      label={`${day} opening time`}
+                      type="time"
+                      value={hours.open}
+                      onChange={(event) => setBusinessHours((current) => ({
+                        ...current,
+                        [key]: { ...hours, open: event.target.value },
+                      }))}
+                      required
+                    />
+                    <Input
+                      label={`${day} closing time`}
+                      type="time"
+                      value={hours.close}
+                      onChange={(event) => setBusinessHours((current) => ({
+                        ...current,
+                        [key]: { ...hours, close: event.target.value },
+                      }))}
+                      required
+                    />
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+          <label className="checkout-consent-option md:col-span-2">
+            <input type="checkbox" checked={orderingEnabled} onChange={(event) => setOrderingEnabled(event.target.checked)} />
+            <span>Allow online ordering</span>
+          </label>
+          <label className="form-group">
+            <span className="form-label">Shop status override</span>
+            <select className="form-select form-input-md" value={shopStatusOverride} onChange={(event) => setShopStatusOverride(event.target.value as 'AUTO' | 'OPEN' | 'CLOSED')}>
+              <option value="AUTO">Automatic (use weekly schedule)</option>
+              <option value="OPEN">Manually OPEN</option>
+              <option value="CLOSED">Manually CLOSED</option>
+            </select>
+          </label>
+          <Input label="Legacy opening-hours note" value={business.opening_hours} onChange={(e) => setBusiness({...business, opening_hours: e.target.value})} />
           <Input label="Delivery fee" value={business.delivery_fee} onChange={(e) => setBusiness({...business, delivery_fee: e.target.value})} />
           <Input label="Currency" value={business.currency} onChange={(e) => setBusiness({...business, currency: e.target.value})} />
           <div className="form-group md:col-span-2">
@@ -4870,9 +7214,15 @@ function SettingsSection() {
             <Textarea rows={2} value={business.website_announcement} onChange={(e) => setBusiness({...business, website_announcement: e.target.value})} />
           </div>
           <div className="md:col-span-2 flex justify-end pt-4 border-t">
-            <Button type="submit">Save business settings</Button>
+            <Button type="submit" disabled={savingBusinessSettings}>
+              {savingBusinessSettings ? 'Saving…' : 'Save business settings'}
+            </Button>
           </div>
         </form>
+        {message && <p className="text-success" role="status">{message}</p>}
+      </Card>
+      <Card className="p-6 mt-6">
+        <AdminNotificationSettings token={adminToken} />
       </Card>
     </div>
   )
