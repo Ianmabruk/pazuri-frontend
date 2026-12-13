@@ -643,7 +643,7 @@ function StorefrontPage() {
       }
 
       // Initiate SumsPay collection immediately after order creation
-      const initiateUrl = apiUrl('initiate')
+      const initiateUrl = apiUrl('payments/sumspay/initiate')
       await fetch(initiateUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
