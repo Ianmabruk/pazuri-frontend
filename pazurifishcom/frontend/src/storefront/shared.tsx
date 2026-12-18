@@ -1,32 +1,11 @@
 import type { ImgHTMLAttributes } from 'react'
 import { publicApi, authApi, customerApi, walletApi, loyaltyApi, adminApi, apiUrl, clearApiCache, type ApiError } from '../lib/api'
 
-export const APPROVED_PRODUCT_CATEGORIES = [
-  'Raw Fish Butchery',
-  'Cooked Fish & Kraft Kitchen',
-  'Combos & Snacks',
-  'Others',
-] as const
-
-export type Category = 'All Products' | typeof APPROVED_PRODUCT_CATEGORIES[number]
-
-export type ProductSpecification = {
-  id?: number
-  label: string
-  quantity_value?: number
-  unit?: string
-  pricing_type?: string
-  price?: number
-  is_price_overridden?: boolean
-  is_available?: boolean
-  sort_order?: number
-}
+export type Category = 'All Products' | 'Raw Fish Butchery' | 'Fish & Craft Kitchen' | 'Combos' | 'Others'
 
 export type HomepageCategory = {
   id: number
   name: string
-  description?: string
-  slug?: string
   image_url: string
   display_order: number
   is_active: boolean
@@ -38,7 +17,6 @@ export type Product = {
   sku?: string
   name: string
   category: string
-  category_id?: number | null
   description: string
   price?: number
   selling_price?: number
@@ -48,39 +26,16 @@ export type Product = {
   stock_quantity?: number
   minimum_stock?: number
   is_available?: boolean
-  specifications?: string | ProductSpecification[]
+  specifications?: string
   demo_only?: boolean
   featured?: boolean
   status?: 'Active' | 'Draft' | 'Out of Stock'
   discount_price?: number | null
   serving_sizes?: string[]
-  variations?: ProductVariation[]
-}
-
-export const KITCHEN_SERVING_SIZE_OPTIONS = [
-  '1 Person',
-  '2–3 People',
-  '4–5 People',
-  '6–7 People',
-] as const
-
-export type ProductVariation = {
-  id: number
-  product_id: number
-  name: string
-  size_label: string
-  selling_price: number
-  price: number
-  stock_quantity: number
-  is_active: boolean
-  display_order: number
 }
 
 export type CartItem = Product & {
   quantity: number
-  variation_id?: number
-  variation_name?: string
-  menu_poster_id?: number
 }
 
 export const CART_STORAGE_KEY = 'pazuri-cart-v1'
@@ -88,23 +43,17 @@ export const CART_STORAGE_KEY = 'pazuri-cart-v1'
 export const normalizeCartItems = (value: unknown): CartItem[] => {
   if (!Array.isArray(value)) return []
 
-  const normalized = new Map<string, CartItem>()
+  const normalized = new Map<number, CartItem>()
   value.forEach((entry) => {
     if (!entry || typeof entry !== 'object') return
     const item = entry as CartItem
-    const isMenuPoster = Number.isInteger(item.menu_poster_id) && Number(item.menu_poster_id) > 0
-    if (!Number.isInteger(item.id) || (isMenuPoster
-      ? item.id !== -Number(item.menu_poster_id)
-      : item.id <= 0)) return
+    if (!Number.isInteger(item.id) || item.id <= 0) return
     const quantity = Math.max(1, Math.floor(Number(item.quantity) || 1))
-    const cartKey = isMenuPoster
-      ? `poster:${item.menu_poster_id}`
-      : `product:${item.id}:${item.variation_id || 0}`
-    const existing = normalized.get(cartKey)
+    const existing = normalized.get(item.id)
     if (existing) {
       existing.quantity += quantity
     } else {
-      normalized.set(cartKey, { ...item, quantity })
+      normalized.set(item.id, { ...item, quantity })
     }
   })
   return Array.from(normalized.values())
@@ -160,31 +109,8 @@ export type Offer = {
   expiry_date?: string
   cta_label?: string
   cta_url?: string
-  display_location?: 'offers' | 'deals'
   product?: Product
   demo_only?: boolean
-}
-
-export type Deal = {
-  id: number
-  title: string
-  description: string
-  image_url?: string
-  deal_type: string
-  product_ids: number[]
-  original_price: number
-  deal_price: number
-  discount_amount: number
-  discount_percentage: number
-  discount_info: string
-  start_date?: string | null
-  end_date?: string | null
-  is_active: boolean
-  is_featured: boolean
-  display_order: number
-  display_location?: 'offers' | 'deals'
-  created_at?: string | null
-  updated_at?: string | null
 }
 
 export type HeroContent = {
@@ -288,35 +214,6 @@ export type WalletAccount = {
   created_at?: string
 }
 
-
-
-export type LoyaltyRewardProduct = {
-  id: number
-  name: string
-  description: string
-  image_url: string
-  points_required: number
-  min_available_points: number
-  category: string
-  is_active: boolean
-  display_order: number
-  created_at?: string
-  updated_at?: string
-}
-
-export type LoyaltyRedemptionRequest = {
-  id: number
-  account_id: number
-  reward_product_id: number
-  points_required: number
-  status: string
-  admin_id?: number
-  rejection_reason?: string
-  created_at?: string
-  updated_at?: string
-  processed_at?: string
-}
-
 export type WalletTransaction = {
   id: number
   account_id: number
@@ -339,11 +236,15 @@ export type RechargeRequest = {
   amount: number
   payment_reference: string
   payment_method: string
-  status: 'pending' | 'approved' | 'rejected'
+  status: 'pending' | 'awaiting_verification' | 'verified_and_credited' | 'rejected' | 'cancelled' | 'expired' | 'approved'
   admin_note?: string
   approved_by?: number
   approved_at?: string
+  verification_source?: string
+  provider_transaction_ref?: string
+  provider_receipt_number?: string
   created_at: string
+  updated_at?: string
 }
 
 export type LoyaltyTerms = {
@@ -410,25 +311,12 @@ export type Order = {
   discount: number
   delivery_fee: number
   total: number
-  amount_paid?: number
-  amount_due?: number
   order_status: string
   payment_status: string
-  payment_history?: Array<{
-    id: number
-    payment_method: string
-    payment_reference: string | null
-    amount: number
-    verification_source: string
-    note: string
-    verified_at: string | null
-    verified_by?: number | null
-  }>
   whatsapp_status: string
   items: Array<{
     id: number
-    product_id: number | null
-    menu_poster_id?: number | null
+    product_id: number
     product_name: string
     quantity: number
     unit_price: number
@@ -439,120 +327,33 @@ export type Order = {
     id: number
     status: string
     note: string
-    updated_by?: string
-    admin_id?: number | null
     created_at: string
   }>
-  delivery_zone: string | null
-  destination_name: string | null
-  destination_type: string | null
-  destination_address: string | null
-  additional_location_details: string
-  building_location_details?: string
-  dispatch_hub: string | null
-  paid_at?: string
-}
-
-export type DeliveryZone = {
-  id: number
-  code?: string | null
-  name: string
-  fee_kes: number
-  minimum_order_amount?: number
-  dispatch_hub: string
-  is_active: boolean
-  created_at: string | null
-  updated_at: string | null
-}
-
-export type DeliveryDestination = {
-  id: number
-  zone_id: number
-  fee_kes: number
-  name: string
-  type: string
-  corridor?: string
-  address: string
-  latitude: number | null
-  longitude: number | null
-  is_active: boolean
-  created_at: string | null
-  updated_at: string | null
-}
-
-export type DeliveryZoneCalculateRequest = {
-  latitude: number
-  longitude: number
-}
-
-export type DeliveryZoneCalculateResponse = {
-  success: boolean
-  distance_km: number
-  distance_miles: number
-  zone_number: number
-  delivery_fee: number
-  currency: string
-  shop_coordinates: { latitude: number; longitude: number; address: string }
-  error?: string
-  max_radius_miles?: number
-}
-
-export type DeliveryCircularZoneBoundary = {
-  zone: number
-  inner_radius_miles: number
-  outer_radius_miles: number
-  fee: number
-}
-
-export type DeliveryCircularZonesResponse = {
-  shop_coordinates: { latitude: number; longitude: number; address: string }
-  zone_boundaries: DeliveryCircularZoneBoundary[]
-  config: { interval_miles: number; price_per_interval: number; max_radius_miles: number }
-}
-
-export type DeliveryShopCoordinatesResponse = {
-  latitude: number
-  longitude: number
-  address: string
-}
-
-export type BusinessHoursStatus = {
-  timezone: 'Africa/Nairobi'
-  schedule: Record<string, { open: string; close: string }>
-  manual_status: 'AUTO' | 'OPEN' | 'CLOSED'
-  ordering_enabled: boolean
-  is_open: boolean
-  can_order: boolean
-  next_open_at: string | null
-  message: string
 }
 
 // Category name mapping from legacy names to approved categories
 export const CATEGORY_NAME_MAP: Record<string, string> = {
   'fish butchery': 'Raw Fish Butchery',
-  'fish butcheries': 'Raw Fish Butchery',
-  'raw fish': 'Raw Fish Butchery',
-  'raw fish butchery': 'Raw Fish Butchery',
-  'fish and craft': 'Cooked Fish & Kraft Kitchen',
-  'fish & craft': 'Cooked Fish & Kraft Kitchen',
-  'fish and craft kitchen': 'Cooked Fish & Kraft Kitchen',
-  'fish & craft kitchen': 'Cooked Fish & Kraft Kitchen',
-  'fish and kraft kitchen': 'Cooked Fish & Kraft Kitchen',
-  'fish & kraft kitchen': 'Cooked Fish & Kraft Kitchen',
-  'cooked fish and kraft kitchen': 'Cooked Fish & Kraft Kitchen',
-  'cooked fish & kraft kitchen': 'Cooked Fish & Kraft Kitchen',
-  'fish and kitchen': 'Cooked Fish & Kraft Kitchen',
-  'kitchen': 'Cooked Fish & Kraft Kitchen',
-  'combos': 'Combos & Snacks',
-  'combos and snacks': 'Combos & Snacks',
-  'combos & snacks': 'Combos & Snacks',
-  'others': 'Others',
+  'fish and crustaceans': 'Fish and Kitchen',
+  'fish & crustaceans': 'Fish and Kitchen',
+  'fish & craft': 'Fish and Kitchen',
+  'fish & craft kitchen': 'Kitchen',
+  'fish and craft': 'Fish and Kitchen',
+  'kitchen': 'Kitchen',
+  'drinks': 'Others',
   'other': 'Others',
   'miscellaneous': 'Others',
   'accessories': 'Others',
   'merchandise': 'Others',
-  'drinks': 'Others',
 }
+
+export const APPROVED_PRODUCT_CATEGORIES = [
+  'Raw Fish Butchery',
+  'Fish and Kitchen',
+  'Kitchen',
+  'Combos',
+  'Others',
+]
 
 export const normalizeCategoryName = (name: string): string => {
   const lower = name.toLowerCase().trim()
@@ -561,40 +362,32 @@ export const normalizeCategoryName = (name: string): string => {
 
 export const DEFAULT_SHOP_CATEGORIES: HomepageCategory[] = [
   { id: -1, name: 'Raw Fish Butchery', image_url: '/images/products/fish-cuts.jpg', display_order: 0, is_active: true, show_on_homepage: true },
-  { id: -2, name: 'Cooked Fish & Kraft Kitchen', image_url: '/images/products/fish-and-chips.jpg', display_order: 1, is_active: true, show_on_homepage: true },
-  { id: -3, name: 'Combos & Snacks', image_url: '/images/products/family-combo.jpg', display_order: 2, is_active: true, show_on_homepage: true },
-  { id: -4, name: 'Others', image_url: '/images/products/fresh-drink.jpg', display_order: 3, is_active: true, show_on_homepage: true },
+  { id: -2, name: 'Fish and Kitchen', image_url: '/images/products/fresh-fish.jpg', display_order: 1, is_active: true, show_on_homepage: true },
+  { id: -3, name: 'Kitchen', image_url: '/images/products/fish-and-chips.jpg', display_order: 2, is_active: true, show_on_homepage: true },
+  { id: -4, name: 'Combos', image_url: '/images/products/family-combo.jpg', display_order: 3, is_active: true, show_on_homepage: true },
+  { id: -5, name: 'Others', image_url: '/images/products/fresh-drink.jpg', display_order: 4, is_active: true, show_on_homepage: true },
 ]
 
 export const categorySlugFor = (name: string) =>
-  normalizeCategoryName(name).toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  name.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
 export const getShopCategories = (categories: HomepageCategory[], includeHidden = false) => {
-  const allowedNames = new Set(DEFAULT_SHOP_CATEGORIES.map((category) => category.name))
-  const normalizedCategories = new Map<string, { category: HomepageCategory; isCanonicalName: boolean }>()
-
-  categories.forEach((category) => {
-    const name = normalizeCategoryName(category.name)
-    if (
-      !allowedNames.has(name)
-      || category.is_active === false
-      || (!includeHidden && category.show_on_homepage === false)
-    ) return
-
-    const current = normalizedCategories.get(name)
-    const isCanonicalName = category.name.trim() === name
-    if (!current || (isCanonicalName && !current.isCanonicalName)) {
-      normalizedCategories.set(name, {
-        category: { ...category, name },
-        isCanonicalName,
-      })
-    }
+  // Normalize category names from backend
+  const normalizedCategories = categories.map(cat => ({
+    ...cat,
+    name: normalizeCategoryName(cat.name)
+  }))
+  const activeCategories = normalizedCategories.filter((category) => category.is_active !== false)
+  const defaultCategories = DEFAULT_SHOP_CATEGORIES.map((fallback) => {
+    const category = activeCategories.find((item) => item.name.toLowerCase() === fallback.name.toLowerCase())
+    return category ? { ...fallback, ...category, image_url: category.image_url || fallback.image_url } : fallback
   })
+  const additionalCategories = activeCategories.filter((category) =>
+    (includeHidden || category.show_on_homepage !== false)
+    && !DEFAULT_SHOP_CATEGORIES.some((fallback) => fallback.name.toLowerCase() === category.name.toLowerCase()),
+  )
 
-  return Array.from(normalizedCategories.values(), ({ category }) => {
-    const fallback = DEFAULT_SHOP_CATEGORIES.find((item) => item.name === category.name)
-    return { ...fallback, ...category, image_url: category.image_url || fallback?.image_url || '' }
-  })
+  return [...defaultCategories, ...additionalCategories]
 }
 
 export const formatInteger = (value: number | string) =>
@@ -633,16 +426,8 @@ const imageDimensions: Record<string, { width: number; height: number }> = {
 
 export const FALLBACK_PRODUCT_IMAGE = '/images/products/fresh-fish.jpg'
 
-const legacyMenuImageAliases: Record<string, string> = {
-  '/images/menu/fish-chips.jpg': '/images/products/fish-and-chips.jpg',
-  '/images/menu/fillet-chips.jpg': '/images/products/fish-cuts.jpg',
-  '/images/menu/tilapia-wet-fry.jpg': '/images/products/kitchen-meal.jpg',
-  '/images/menu/chips-fish-fingers.jpg': '/images/products/fish-and-chips.jpg',
-}
-
 export const localImage = (source?: string, fallback = FALLBACK_PRODUCT_IMAGE) => {
   if (!source) return fallback
-  if (legacyMenuImageAliases[source]) return legacyMenuImageAliases[source]
   const photoId = source.match(/photo-[\w-]+/)?.[0]
   return photoId && knownLocalImages[photoId] ? knownLocalImages[photoId] : source
 }
@@ -651,11 +436,6 @@ type StorefrontImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 's
   source?: string
   fallback?: string
   sizes?: string
-  loading?: 'lazy' | 'eager'
-  fetchPriority?: 'high' | 'auto' | 'low'
-  decoding?: 'async' | 'sync'
-  onError?: ImgHTMLAttributes<HTMLImageElement>['onError']
-  mainImage?: boolean
 }
 
 export function StorefrontImage({
@@ -663,10 +443,8 @@ export function StorefrontImage({
   fallback = FALLBACK_PRODUCT_IMAGE,
   sizes = '(max-width: 760px) 72vw, (max-width: 980px) 30vw, 25vw',
   loading = 'lazy',
-  fetchPriority: _fetchPriority = 'auto',
   decoding = 'async',
   onError,
-  mainImage = false,
   ...imageProps
 }: StorefrontImageProps) {
   const image = localImage(source, fallback)
@@ -675,15 +453,9 @@ export function StorefrontImage({
   const optimizedImage = dimensions
     ? image.replace(/\.(?:jpg|png)$/i, '-1000.webp')
     : image
-  const lowResImage = dimensions
-    ? image.replace(/\.(?:jpg|png)$/i, '-640.webp')
-    : image
   const srcSet = dimensions
-    ? `${lowResImage} 640w, ${optimizedImage} 1000w`
+    ? `${image.replace(/\.(?:jpg|png)$/i, '-640.webp')} 640w, ${optimizedImage} 1000w`
     : undefined
-
-  const effectiveLoading = mainImage && loading !== 'lazy' ? 'eager' : loading
-  const effectiveFetchPriority = mainImage ? 'high' : (_fetchPriority === 'high' ? 'high' : 'auto')
 
   return (
     <img
@@ -693,9 +465,8 @@ export function StorefrontImage({
       sizes={srcSet ? sizes : undefined}
       width={dimensions?.width}
       height={dimensions?.height}
-      loading={effectiveLoading}
+      loading={loading}
       decoding={decoding}
-      fetchPriority={effectiveFetchPriority}
       onError={(event) => {
         onError?.(event)
         const target = event.currentTarget

@@ -8499,6 +8499,8 @@ function AdminAccountsSection() {
   const [recharges, setRecharges] = useState<any[]>([])
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
+  const [verifying, setVerifying] = useState<Set<number>>(new Set())
+  const [rejecting, setRejecting] = useState<Set<number>>(new Set())
 
   useEffect(() => {
     const token = localStorage.getItem('pazuri-admin-token') || ''
@@ -8518,10 +8520,40 @@ function AdminAccountsSection() {
     }).finally(() => setLoading(false))
   }, [search, status])
 
-  const approved = recharges.filter((item) => item.status === 'approved')
+  const approved = recharges.filter((item) => item.status === 'verified_and_credited')
+  const awaitingVerification = recharges.filter((item) => item.status === 'awaiting_verification')
   const pending = recharges.filter((item) => item.status === 'pending')
-  const failed = recharges.filter((item) => item.status === 'rejected' || item.status === 'failed')
+  const failed = recharges.filter((item) => item.status === 'rejected' || item.status === 'failed' || item.status === 'cancelled' || item.status === 'expired')
   const recharged = approved.reduce((sum, item) => sum + Number(item.amount || 0), 0)
+
+  const handleVerify = async (rechargeId: number, amount: number) => {
+    const token = localStorage.getItem('pazuri-admin-token') || ''
+    if (!confirm(`Verify and credit KSh ${amount.toLocaleString()} to customer's wallet? This action cannot be undone.`)) return
+    setVerifying(prev => new Set([...prev, rechargeId]))
+    try {
+      await adminApi.wallet.verifyRecharge(token, rechargeId, 'Verified by administrator')
+      setRecharges(current => current.map(r => r.id === rechargeId ? { ...r, status: 'verified_and_credited' } : r))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Verification failed')
+    } finally {
+      setVerifying(prev => { const next = new Set(prev); next.delete(rechargeId); return next })
+    }
+  }
+
+  const handleReject = async (rechargeId: number) => {
+    const token = localStorage.getItem('pazuri-admin-token') || ''
+    const reason = prompt('Enter rejection reason:')
+    if (!reason) return
+    setRejecting(prev => new Set([...prev, rechargeId]))
+    try {
+      await adminApi.wallet.rejectRecharge(token, rechargeId, reason)
+      setRecharges(current => current.map(r => r.id === rechargeId ? { ...r, status: 'rejected' } : r))
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Rejection failed')
+    } finally {
+      setRejecting(prev => { const next = new Set(prev); next.delete(rechargeId); return next })
+    }
+  }
 
   return (
     <div className="admin-section">
@@ -8538,8 +8570,9 @@ function AdminAccountsSection() {
               ['Registered Accounts', wallets.length],
               ['Recharge Transactions', recharges.length],
               ['Amount Recharged', formatKsh(recharged)],
-              ['Successful Recharges', approved.length],
-              ['Pending Recharges', pending.length],
+              ['Verified & Credited', approved.length],
+              ['Awaiting Verification', awaitingVerification.length],
+              ['Pending Payment', pending.length],
               ['Failed Recharges', failed.length],
             ].map(([label, value]) => (
               <AdminCard key={String(label)}>
@@ -8553,7 +8586,7 @@ function AdminAccountsSection() {
             ))}
           </div>
           <AdminCard>
-            <AdminSectionHeader title="Recharge transactions" subtitle="Genuine wallet recharge records" />
+            <AdminSectionHeader title="Recharge transactions" subtitle="Wallet deposit records requiring admin verification" />
             <div className="admin-section-toolbar" style={{ marginBottom: '14px' }}>
               <Input
                 type="search"
@@ -8569,9 +8602,12 @@ function AdminAccountsSection() {
                 onChange={(event) => setStatus(event.target.value)}
               >
                 <option value="all">All statuses</option>
-                <option value="approved">Successful</option>
-                <option value="pending">Pending</option>
+                <option value="awaiting_verification">Awaiting Verification</option>
+                <option value="verified_and_credited">Verified & Credited</option>
+                <option value="pending">Pending Payment</option>
                 <option value="rejected">Failed</option>
+                <option value="cancelled">Cancelled</option>
+                <option value="expired">Expired</option>
               </select>
             </div>
             <div className="admin-table-wrap">
@@ -8585,6 +8621,7 @@ function AdminAccountsSection() {
                     <th className="admin-table-th">Method</th>
                     <th className="admin-table-th">Date</th>
                     <th className="admin-table-th">Status</th>
+                    <th className="admin-table-th">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -8596,12 +8633,39 @@ function AdminAccountsSection() {
                       <td className="admin-table-cell">{formatKsh(recharge.amount)}</td>
                       <td className="admin-table-cell">{recharge.payment_method || 'M-Pesa'}</td>
                       <td className="admin-table-cell">{recharge.created_at ? new Date(recharge.created_at).toLocaleString() : '—'}</td>
-                      <td className="admin-table-cell">{recharge.status}</td>
+                      <td className="admin-table-cell">
+                        <Badge variant={recharge.status === 'verified_and_credited' ? 'success' : recharge.status === 'awaiting_verification' ? 'warning' : recharge.status === 'pending' ? 'primary' : 'error'}>
+                          {recharge.status.replace('_', ' ')}
+                        </Badge>
+                      </td>
+                      <td className="admin-table-cell">
+                        {recharge.status === 'awaiting_verification' && (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            onClick={() => handleVerify(recharge.id, recharge.amount)}
+                            loading={verifying.has(recharge.id)}
+                          >
+                            Verify & Credit
+                          </Button>
+                        )}
+                        {(recharge.status === 'awaiting_verification' || recharge.status === 'pending') && (
+                          <Button
+                            size="sm"
+                            variant="error"
+                            onClick={() => handleReject(recharge.id)}
+                            loading={rejecting.has(recharge.id)}
+                            style={{ marginLeft: '8px' }}
+                          >
+                            Reject
+                          </Button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                   {recharges.length === 0 && (
                     <tr className="admin-table-row">
-                      <td className="admin-table-cell" colSpan={7}>No recharge transactions found.</td>
+                      <td className="admin-table-cell" colSpan={8}>No recharge transactions found.</td>
                     </tr>
                   )}
                 </tbody>

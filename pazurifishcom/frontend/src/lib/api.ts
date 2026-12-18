@@ -786,8 +786,8 @@ export const adminApi = {
       if (params.search) search.set('search', params.search)
       return api.get<{ recharges: RechargeRequest[]; total: number; pages: number; page: number; per_page: number }>(`wallet/admin/recharges?${search.toString()}`, { headers: getAuthHeaders(token) })
     },
-    approveRecharge: (token: string, rechargeId: number, admin_note?: string) =>
-      api.post<{ recharge: RechargeRequest; wallet: WalletAccount }>(`wallet/admin/recharges/${rechargeId}/approve`, { admin_note }, { headers: getAuthHeaders(token) }),
+    verifyRecharge: (token: string, rechargeId: number, admin_note?: string) =>
+      api.post<{ recharge: RechargeRequest; wallet: WalletAccount }>(`wallet/admin/recharges/${rechargeId}/verify`, { admin_note, confirm_receipt: true }, { headers: getAuthHeaders(token) }),
     rejectRecharge: (token: string, rechargeId: number, admin_note?: string) =>
       api.post<{ recharge: RechargeRequest }>(`wallet/admin/recharges/${rechargeId}/reject`, { admin_note }, { headers: getAuthHeaders(token) }),
     listWallets: (token: string, params: { page: number; per_page: number; search?: string }) => {

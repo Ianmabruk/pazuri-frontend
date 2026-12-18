@@ -168,12 +168,19 @@ export default function AccountPage() {
     }
   }
 
-  const pollRecharge = async (rechargeId: number) => {
+  const pollRecharge = async (rechargeId: number): Promise<'pending' | 'processing' | 'completed' | 'awaiting_verification' | 'verified_and_credited' | 'failed' | 'cancelled'> => {
     if (!token) throw new Error('Your account session expired.')
     const result = await walletApi.getRechargeStatus(token, rechargeId)
-    if (result.recharge.status === 'approved') return 'completed'
-    if (result.recharge.status === 'rejected') return 'failed'
-    return (result.payment?.status || 'pending') as 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled'
+    const rechargeStatus = result.recharge.status
+    const paymentStatus = (result.payment?.status || 'pending') as 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled'
+
+    // Map recharge status to UI payment status
+    if (rechargeStatus === 'verified_and_credited') return 'completed'
+    if (rechargeStatus === 'awaiting_verification') return 'completed' // Payment done, show completed but wallet updates on refresh
+    if (rechargeStatus === 'rejected') return 'failed'
+    if (rechargeStatus === 'pending') return paymentStatus // Still waiting for payment
+    if (rechargeStatus === 'cancelled' || rechargeStatus === 'expired') return 'failed'
+    return paymentStatus
   }
 
   const refreshWallet = async () => {

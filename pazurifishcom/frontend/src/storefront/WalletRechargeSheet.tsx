@@ -8,9 +8,9 @@ type WalletRechargeSheetProps = {
   onClose: () => void
   onSubmit: (amount: number) => Promise<{
     rechargeId: number
-    paymentStatus: 'pending' | 'processing' | 'completed' | 'failed' | 'cancelled'
+    paymentStatus: 'pending' | 'processing' | 'completed' | 'awaiting_verification' | 'verified_and_credited' | 'failed' | 'cancelled'
   } | void>
-  onStatusPoll: (rechargeId: number) => Promise<'pending' | 'processing' | 'completed' | 'failed' | 'cancelled'>
+  onStatusPoll: (rechargeId: number) => Promise<'pending' | 'processing' | 'completed' | 'awaiting_verification' | 'verified_and_credited' | 'failed' | 'cancelled'>
   onResend: (rechargeId: number) => Promise<unknown>
   onSuccess: () => Promise<void>
   formatPhone: (phone: string) => string
@@ -33,7 +33,7 @@ export default function WalletRechargeSheet({
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const [rechargeId, setRechargeId] = useState<number | null>(null)
-  const [paymentStatus, setPaymentStatus] = useState<'pending' | 'processing' | 'completed' | 'failed' | 'cancelled'>('pending')
+  const [paymentStatus, setPaymentStatus] = useState<'pending' | 'processing' | 'completed' | 'awaiting_verification' | 'verified_and_credited' | 'failed' | 'cancelled'>('pending')
   const [resendCooldown, setResendCooldown] = useState(0)
 
   const isValidAmount = useMemo(() => Number.isFinite(amount) && amount >= 1, [amount])
@@ -54,11 +54,11 @@ export default function WalletRechargeSheet({
   }, [resendCooldown])
 
   useEffect(() => {
-    if (stage !== 'prompt' || rechargeId === null || paymentStatus === 'completed' || paymentStatus === 'failed' || paymentStatus === 'cancelled') return
+    if (stage !== 'prompt' || rechargeId === null || paymentStatus === 'completed' || paymentStatus === 'awaiting_verification' || paymentStatus === 'verified_and_credited' || paymentStatus === 'failed' || paymentStatus === 'cancelled') return
     const timer = window.setInterval(() => {
       void onStatusPoll(rechargeId).then((status) => {
         setPaymentStatus(status)
-        if (status === 'completed') void onSuccess()
+        if (status === 'completed' || status === 'verified_and_credited') void onSuccess()
       }).catch((pollError) => {
         setError(pollError instanceof Error ? pollError.message : 'Unable to confirm payment.')
       })
@@ -89,7 +89,7 @@ export default function WalletRechargeSheet({
   }
 
   const resend = async () => {
-    if (resendCooldown > 0 || rechargeId === null) return
+    if (resendCooldown > 0 || rechargeId === null || paymentStatus !== 'pending') return
     setError('')
     try {
       await onResend(rechargeId)
