@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { vi } from 'vitest'
 import App from './App'
 import { TabContent, TabList, TabTrigger, Tabs } from './components/SharedComponents'
-import { clearApiCache, getShopCategories } from './storefront/shared'
+import { clearApiCache, getShopCategories, localImage } from './storefront/shared'
 
 // Mock matchMedia for reduced motion preference
 Object.defineProperty(window, 'matchMedia', {
@@ -40,6 +40,19 @@ const addLiveTilapiaProductToBasket = async (user: ReturnType<typeof userEvent.s
   const chosenButton = addButtons[0]
   if (!(chosenButton instanceof HTMLElement)) throw new Error('Expected a product or promotion add-to-cart button.')
   await user.click(chosenButton)
+}
+
+const chooseCheckoutDestination = async (
+  user: ReturnType<typeof userEvent.setup>,
+  buildingDetails = '',
+) => {
+  const destinationInput = await screen.findByRole('combobox', { name: 'Apartment, Estate or Landmark' })
+  await user.click(destinationInput)
+  await user.click(await screen.findByRole('option', { name: 'Langata Apartments' }))
+  if (buildingDetails) {
+    await user.type(screen.getByLabelText('Building / Apartment / House / Location Details'), buildingDetails)
+  }
+  await user.click(screen.getByRole('checkbox', { name: /Terms and Conditions/ }))
 }
 
 const langataZone = {
@@ -95,24 +108,24 @@ describe('Pazuri Fish storefront', () => {
     }))
 
     const products = [
-      { id: 1, name: 'Fresh Whole Tilapia', description: 'Fresh lake tilapia, cleaned to order.', category: 'Fish Butchery', category_id: 1, price: 760, unit: 'per kg', stock_quantity: 20, image_url: '/images/categories/fish-butchery/tilapia.jpg', specifications: 'Lake Victoria catch.' },
-      { id: 2, name: 'Fresh Nile Perch', description: 'Fresh Nile perch portions.', category: 'Fish Butchery', category_id: 1, price: 1250, unit: 'per kg', stock_quantity: 12, image_url: '/images/categories/fish-butchery/nile-perch.jpg' },
-      { id: 3, name: 'Tilapia Fillet', description: 'Ready-to-cook tilapia fillets.', category: 'Fish Butchery', category_id: 1, price: 1100, unit: 'per kg', stock_quantity: 10, image_url: '/images/categories/fish-butchery/fish-cuts.jpg' },
-      { id: 4, name: 'Family Fish Combo', description: 'A generous selection for sharing.', category: 'Combos', category_id: 3, price: 2400, unit: 'per combo', stock_quantity: 10, image_url: '/images/categories/combos/family-feast.jpg' },
-      { id: 5, name: 'Grilled Tilapia Meal', description: 'Grilled tilapia served with sides.', category: 'Kitchen', category_id: 2, price: 1450, unit: 'per serving', stock_quantity: 16, image_url: '/images/categories/kitchen/grilled-tilapia.jpg', serving_sizes: ['1 Person', '2–3 People', '4–5 People', '6–7 People'] },
-      { id: 6, name: 'Fish and Chips', description: 'Fresh fish with golden chips.', category: 'Kitchen', category_id: 2, price: 1050, unit: 'per serving', stock_quantity: 14, image_url: '/images/categories/kitchen/fish-and-chips.jpg', serving_sizes: ['1 Person', '2–3 People', '4–5 People', '6–7 People'] },
-      { id: 7, name: 'Pan-Seared Nile Perch', description: 'Tender pan-seared Nile perch.', category: 'Kitchen', category_id: 2, price: 1650, unit: 'per serving', stock_quantity: 10, image_url: '/images/categories/kitchen/pan-seared-perch.jpg', serving_sizes: ['1 Person', '2–3 People', '4–5 People', '6–7 People'] },
+      { id: 1, name: 'Fresh Whole Tilapia', description: 'Fresh lake tilapia, cleaned to order.', category: 'Raw Fish Butchery', category_id: 1, price: 760, unit: 'per kg', stock_quantity: 20, image_url: '/images/categories/fish-butchery/tilapia.jpg', specifications: 'Lake Victoria catch.' },
+      { id: 2, name: 'Fresh Nile Perch', description: 'Fresh Nile perch portions.', category: 'Raw Fish Butchery', category_id: 1, price: 1250, unit: 'per kg', stock_quantity: 12, image_url: '/images/categories/fish-butchery/nile-perch.jpg' },
+      { id: 3, name: 'Tilapia Fillet', description: 'Ready-to-cook tilapia fillets.', category: 'Raw Fish Butchery', category_id: 1, price: 1100, unit: 'per kg', stock_quantity: 10, image_url: '/images/categories/fish-butchery/fish-cuts.jpg' },
+      { id: 4, name: 'Family Fish Combo', description: 'A generous selection for sharing.', category: 'Combos & Snacks', category_id: 3, price: 2400, unit: 'per combo', stock_quantity: 10, image_url: '/images/categories/combos/family-feast.jpg' },
+      { id: 5, name: 'Grilled Tilapia Meal', description: 'Grilled tilapia served with sides.', category: 'Cooked Fish & Kraft Kitchen', category_id: 2, price: 1450, unit: 'per serving', stock_quantity: 16, image_url: '/images/categories/kitchen/grilled-tilapia.jpg', serving_sizes: ['1 Person', '2–3 People', '4–5 People', '6–7 People'] },
+      { id: 6, name: 'Fish and Chips', description: 'Fresh fish with golden chips.', category: 'Cooked Fish & Kraft Kitchen', category_id: 2, price: 1050, unit: 'per serving', stock_quantity: 14, image_url: '/images/categories/kitchen/fish-and-chips.jpg', serving_sizes: ['1 Person', '2–3 People', '4–5 People', '6–7 People'] },
+      { id: 7, name: 'Pan-Seared Nile Perch', description: 'Tender pan-seared Nile perch.', category: 'Cooked Fish & Kraft Kitchen', category_id: 2, price: 1650, unit: 'per serving', stock_quantity: 10, image_url: '/images/categories/kitchen/pan-seared-perch.jpg', serving_sizes: ['1 Person', '2–3 People', '4–5 People', '6–7 People'] },
       { id: 8, name: 'Fresh Juice', description: 'Refreshing fruit juice.', category: 'Others', category_id: 4, price: 250, unit: 'per bottle', stock_quantity: 30, image_url: '/images/categories/drinks/orange-juice.jpg' },
       { id: 9, name: 'Tropical Cooler', description: 'A chilled tropical fruit cooler.', category: 'Others', category_id: 4, price: 280, unit: 'per bottle', stock_quantity: 18, image_url: '/images/categories/drinks/tropical-cooler.jpg' },
       { id: 10, name: 'Hibiscus Cooler', description: 'A refreshing hibiscus drink.', category: 'Others', category_id: 4, price: 280, unit: 'per bottle', stock_quantity: 18, image_url: '/images/categories/drinks/hibiscus-juice.jpg' },
-      { id: 11, name: 'Tilapia and Perch Duo', description: 'Tilapia and Nile perch for sharing.', category: 'Combos', category_id: 3, price: 2800, unit: 'per combo', stock_quantity: 8, image_url: '/images/categories/combos/grill-box.jpg' },
-      { id: 12, name: 'Grill Night Seafood Box', description: 'Grill-ready seafood portions.', category: 'Combos', category_id: 3, price: 3500, unit: 'per box', stock_quantity: 8, image_url: '/images/categories/combos/supper-bundle.jpg' },
+      { id: 11, name: 'Tilapia and Perch Duo', description: 'Tilapia and Nile perch for sharing.', category: 'Combos & Snacks', category_id: 3, price: 2800, unit: 'per combo', stock_quantity: 8, image_url: '/images/categories/combos/grill-box.jpg' },
+      { id: 12, name: 'Grill Night Seafood Box', description: 'Grill-ready seafood portions.', category: 'Combos & Snacks', category_id: 3, price: 3500, unit: 'per box', stock_quantity: 8, image_url: '/images/categories/combos/supper-bundle.jpg' },
     ]
     const offers = [{ id: 1, product_id: 1, product_name: 'Fresh Whole Tilapia', title: 'Fresh Tilapia Special', description: 'Special prices on selected fresh tilapia.', image_url: '', promo_price: 760, original_price: 850, is_published: true }]
     const categories = [
-      { id: 1, name: 'Fish Butcheries', image_url: '', display_order: 0, is_active: true, show_on_homepage: true },
-      { id: 2, name: 'Fish and Kraft Kitchen', image_url: '', display_order: 1, is_active: true, show_on_homepage: true },
-      { id: 3, name: 'Combos', image_url: '', display_order: 2, is_active: true, show_on_homepage: true },
+      { id: 1, name: 'Raw Fish Butchery', image_url: '', display_order: 0, is_active: true, show_on_homepage: true },
+      { id: 2, name: 'Cooked Fish & Kraft Kitchen', image_url: '', display_order: 1, is_active: true, show_on_homepage: true },
+      { id: 3, name: 'Combos & Snacks', image_url: '', display_order: 2, is_active: true, show_on_homepage: true },
       { id: 4, name: 'Others', image_url: '', display_order: 3, is_active: true, show_on_homepage: true },
     ]
     const testOrder = {
@@ -135,6 +148,12 @@ describe('Pazuri Fish storefront', () => {
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
+      if (url.includes('/api/delivery/zones')) return createMockResponse({ zones: [langataZone] })
+      if (url.includes('/api/delivery/destinations')) return createMockResponse({ destinations: langataDestinations })
+      if (url.includes('/payments/kopokopo/initiate')) {
+        return createMockResponse({ payment: { payment_id: 'PAY-TEST-1', status: 'PENDING' } })
+      }
+      if (url.includes('/legal/session/accept')) return createMockResponse({ accepted: true })
       if (url.includes('/products/')) return createMockResponse({ product: products[0] })
       if (url.includes('/products')) return createMockResponse({
         products: products.map((product) => ({
@@ -149,6 +168,7 @@ describe('Pazuri Fish storefront', () => {
       if (url.includes('/orders/tracking')) return createMockResponse({ order: testOrder })
       if (url.endsWith('/business-hours')) return createMockResponse({ business_hours: openBusinessHours })
       if (url.includes('/orders'))       return createMockResponse({ order: {
+        id: 1,
         order_number: 'PF-TEST-1',
         tracking_number: 'PAZ-TEST-1',
         total: 1520,
@@ -512,15 +532,16 @@ describe('Pazuri Fish storefront', () => {
 
     const user = userEvent.setup()
     const { container } = render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Products' }))
     await user.click(await screen.findByRole('button', { name: 'Cooked Fish & Kraft Kitchen' }))
 
     const categorySelector = screen.getByLabelText('Category *')
     if (!(categorySelector instanceof HTMLSelectElement)) throw new Error('Expected the product category selector.')
     expect(Array.from(categorySelector.options).map((option) => option.value)).toEqual([
-      '11',
-      '19',
-      '23',
-      '29',
+      'Raw Fish Butchery',
+      'Cooked Fish & Kraft Kitchen',
+      'Combos & Snacks',
+      'Others',
     ])
 
     const nameInput = container.querySelector('.admin-main-panel form input[type="text"]')
@@ -533,7 +554,7 @@ describe('Pazuri Fish storefront', () => {
     fireEvent.change(nameInput, { target: { value: savedProduct.name } })
     fireEvent.change(descriptionInput, { target: { value: 'A new fresh fish product.' } })
     fireEvent.change(priceInput, { target: { value: '825' } })
-    fireEvent.change(categorySelector, { target: { value: '19' } })
+    fireEvent.change(categorySelector, { target: { value: 'Cooked Fish & Kraft Kitchen' } })
     const imageInput = container.querySelector('.admin-main-panel form input[type="file"]')
     if (!(imageInput instanceof HTMLInputElement)) throw new Error('Expected the product image file input.')
     fireEvent.change(imageInput, {
@@ -549,7 +570,7 @@ describe('Pazuri Fish storefront', () => {
     expect(productRequest?.[1]?.body).toBeInstanceOf(FormData)
     expect((productRequest?.[1]?.body as FormData).get('image')).toBeInstanceOf(File)
     expect((productRequest?.[1]?.body as FormData).get('discount_price')).toBe('')
-    expect((productRequest?.[1]?.body as FormData).get('category_id')).toBe('19')
+    expect((productRequest?.[1]?.body as FormData).get('category_id')).toBeNull()
     expect((productRequest?.[1]?.body as FormData).get('category')).toBe('Cooked Fish & Kraft Kitchen')
   })
 
@@ -575,7 +596,7 @@ it('opens the selected category product dashboard from Admin Categories', async 
 
   const user = userEvent.setup()
   render(<App />)
-  await user.click(await screen.findByRole('button', { name: 'Categories' }))
+  await user.click(await screen.findByRole('button', { name: 'Products' }))
   await user.click(await screen.findByRole('button', { name: 'Raw Fish Butchery' }))
 
   expect(await screen.findByRole('heading', { name: 'Raw Fish Butchery Products' })).toBeInTheDocument()
@@ -597,7 +618,7 @@ it('renders homepage sections in the requested order without testimonials', asyn
     expect(document.querySelector('.floating-mobile-nav button')).toBeInTheDocument()
     // No active CMS hero content: no hardcoded promotional copy or images should substitute.
     expect(document.querySelector('.hero-line-two')?.textContent?.replace(/\s+/g, '')).toBe('PazuriFish')
-    expect(document.querySelector('.hero-shop-link')).toHaveAttribute('href', '/shop')
+    expect(document.querySelector('.hero-shop-link')).toHaveAttribute('href', '/shop/raw-fish-butchery')
     expect(screen.queryByText(/Demo Hero: Fresh Seafood/i)).not.toBeInTheDocument()
     // Hero slides and dots may not render in jsdom due to image loading - skip those assertions
     expect(screen.queryByLabelText('Previous promotional slide')).not.toBeInTheDocument()
@@ -642,7 +663,7 @@ it('renders homepage sections in the requested order without testimonials', asyn
       'category-grid-section',
       'offers-section-redesigned',
       'deals-section-redesigned',
-      'bottom-promo-redesigned',
+      'featured-menu-section',
     ]))
     expect(screen.getByRole('heading', { name: 'Offers' })).toBeInTheDocument()
     expect(await screen.findByText('No deals available at the moment.')).toBeInTheDocument()
@@ -708,7 +729,7 @@ it('opens an accessible storefront menu and keeps admin access hidden for custom
       expect(within(menu).getByRole('menuitem', { name: destination })).toBeInTheDocument()
     }
     expect(within(menu).getByRole('menuitem', { name: 'Home' })).toHaveAttribute('href', '/')
-    expect(within(menu).getByRole('menuitem', { name: 'Shop' })).toHaveAttribute('href', '/shop')
+    expect(within(menu).getByRole('menuitem', { name: 'Shop' })).toHaveAttribute('href', '/shop/raw-fish-butchery')
     expect(within(menu).getByRole('menuitem', { name: 'Offers' })).toHaveAttribute('href', '/offers')
     expect(within(menu).getByRole('menuitem', { name: 'Rewards' })).toHaveAttribute('href', '/loyalty')
     expect(within(menu).getByRole('menuitem', { name: 'Blog' })).toHaveAttribute('href', '/blog')
@@ -793,7 +814,7 @@ it('shows admin offers API failures instead of reporting an empty dashboard', as
 
   const user = userEvent.setup()
   render(<App />)
-  await user.click(await screen.findByRole('button', { name: 'Offers & Deals' }))
+  await user.click(await screen.findByRole('button', { name: 'Offers' }))
 
   expect(await screen.findByRole('alert')).toHaveTextContent('Administrator session expired.')
   expect(screen.queryByText('No promotions have been created.')).not.toBeInTheDocument()
@@ -827,7 +848,7 @@ it('bulk deletes selected admin campaigns and refreshes the campaign list', asyn
   try {
     const user = userEvent.setup()
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Offers & Deals' }))
+    await user.click(await screen.findByRole('button', { name: 'Offers' }))
     await screen.findByText('Weekend Deal')
     await user.click(screen.getByRole('checkbox', { name: 'Select all campaigns' }))
     await user.click(screen.getByRole('button', { name: 'Delete selected (2)' }))
@@ -990,33 +1011,22 @@ it('sends category reassignment in the delete request body and refreshes after s
   }
 })
 
-it('allows admins to save Nairobi hours and pause online ordering', async () => {
+it('allows admins to update business opening hours', async () => {
   window.history.pushState({}, '', '/admin/dashboard')
   localStorage.setItem('pazuri-admin-token', 'test-admin-token')
   const originalFetch = vi.mocked(fetch).getMockImplementation()
-  let savedSettings: Record<string, unknown> | null = null
-  const schedule = {
-    monday: { open: '09:00', close: '21:00' },
-    tuesday: { open: '09:00', close: '21:00' },
-    wednesday: { open: '09:00', close: '21:00' },
-    thursday: { open: '09:00', close: '21:00' },
-    friday: { open: '09:00', close: '21:00' },
-    saturday: { open: '09:00', close: '21:00' },
-    sunday: { open: '10:00', close: '20:00' },
-  }
+  const savedSettings: { current: Record<string, unknown> | null } = { current: null }
   vi.mocked(fetch).mockImplementation(async (input, init) => {
     const url = String(input)
     if (url.endsWith('/auth/me')) return createMockResponse({ user: { full_name: 'Admin' } })
     if (url.endsWith('/admin/settings') && init?.method === 'PUT') {
-      savedSettings = JSON.parse(String(init.body)) as Record<string, unknown>
-      return createMockResponse({ settings: savedSettings })
+      savedSettings.current = JSON.parse(String(init.body)) as Record<string, unknown>
+      return createMockResponse({ settings: savedSettings.current })
     }
     if (url.endsWith('/admin/settings')) {
       return createMockResponse({ settings: {
         business_name: 'Pazuri Fish',
-        business_hours: JSON.stringify(schedule),
-        ordering_enabled: 'true',
-        shop_status_override: 'AUTO',
+        opening_hours: 'Mon-Sun: 9:00-21:00',
       } })
     }
     if (url.includes('/admin/notifications/settings')) {
@@ -1031,19 +1041,11 @@ it('allows admins to save Nairobi hours and pause online ordering', async () => 
   const user = userEvent.setup()
   render(<App />)
   await user.click(await screen.findByRole('button', { name: 'Settings' }))
-  fireEvent.change(screen.getByLabelText('Monday opening time'), { target: { value: '10:00' } })
-  await user.click(screen.getByLabelText('Allow online ordering'))
-  fireEvent.change(screen.getByLabelText('Shop status override'), { target: { value: 'CLOSED' } })
+  fireEvent.change(screen.getByLabelText('Opening hours'), { target: { value: 'Daily: 10:00-20:00' } })
   await user.click(screen.getByRole('button', { name: 'Save business settings' }))
 
-  await waitFor(() => expect(savedSettings).not.toBeNull())
-  expect(savedSettings).toMatchObject({
-    ordering_enabled: 'false',
-    shop_status_override: 'CLOSED',
-  })
-  expect(JSON.parse(String(savedSettings?.business_hours))).toMatchObject({
-    monday: { open: '10:00', close: '21:00' },
-  })
+  await waitFor(() => expect(savedSettings.current).not.toBeNull())
+  expect(savedSettings.current).toMatchObject({ opening_hours: 'Daily: 10:00-20:00' })
 })
 
 it('supports the admin logout and login cycle on the canonical dashboard route', async () => {
@@ -1095,8 +1097,7 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     // Wait for loyalty page to load past the Suspense fallback
     await screen.findByRole('heading', { name: /pazuri rewards/i })
 
-    // Click "Join Now" to open the registration modal
-    await user.click(screen.getByRole('button', { name: /join now/i }))
+    await user.click(screen.getByRole('button', { name: /create account/i }))
 
     // Wait for the customer registration modal to open.
     await screen.findByRole('heading', { name: /create your account/i })
@@ -1117,7 +1118,7 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     await user.type(emailInput, 'alex@example.com')
     await user.type(pin, '1234')
     await user.type(confirmation, '1234')
-    await user.click(screen.getByRole('checkbox', { name: /i have read the terms/i }))
+    await user.click(screen.getByRole('checkbox', { name: /by registering, i agree/i }))
     await user.click(screen.getByRole('button', { name: 'Create Account' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('An account already exists.')
@@ -1135,38 +1136,32 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     }))
   })
 
-  it('renders direct customer login, registration, and PIN recovery routes', async () => {
-    window.history.pushState({}, '', '/login')
+  it('renders current customer sign-in, registration, and PIN recovery flows', async () => {
+    window.history.pushState({}, '', '/account')
     vi.mocked(fetch).mockResolvedValue(createMockResponse({ settings: {} }))
     const user = userEvent.setup()
 
     const { unmount } = render(<App />)
 
-    expect(await screen.findByRole('heading', { name: /welcome back to pazuri fish/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Your Pazuri Fish Account' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Log in' }))
+    expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeInTheDocument()
     expect(screen.getByLabelText('Phone Number')).toBeInTheDocument()
     expect(screen.getByLabelText('4-Digit PIN')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Forgot your PIN?' })).toHaveAttribute('href', '/forgot-password')
-    expect(document.querySelector('.floating-mobile-nav')).toBeNull()
-
-    await user.click(screen.getByRole('button', { name: 'Register' }))
-    expect(window.location.pathname).toBe('/register')
-    expect(await screen.findByLabelText('Full Name')).toBeInTheDocument()
-    expect(screen.getByLabelText('Email Address (optional)')).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Forgot your PIN?' }))
+    expect(await screen.findByRole('heading', { name: 'Forgot your PIN' })).toBeInTheDocument()
     expect(screen.getByLabelText('Phone Number')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Terms & Conditions' })).toHaveAttribute('href', '/terms-and-conditions')
-
-    await user.click(screen.getByRole('link', { name: 'Terms & Conditions' }))
-    expect(await screen.findByRole('heading', { name: 'Terms and Conditions' })).toBeInTheDocument()
 
     unmount()
-    window.history.pushState({}, '', '/forgot-password')
-    const forgotPage = render(<App />)
-    expect(await screen.findByRole('heading', { name: 'Need help signing in?' })).toBeInTheDocument()
-
-    forgotPage.unmount()
-    window.history.pushState({}, '', '/reset-password')
+    window.history.pushState({}, '', '/loyalty')
     render(<App />)
-    expect(await screen.findByRole('heading', { name: 'Reset your customer PIN' })).toBeInTheDocument()
+    await user.click(await screen.findByRole('button', { name: 'Create account' }))
+    expect(await screen.findByRole('heading', { name: 'Create your account' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Full Name')).toBeInTheDocument()
+    expect(screen.getByLabelText('Email Address (optional)')).toBeInTheDocument()
+    expect(screen.getByLabelText('Phone Number')).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Terms & Conditions' }))
+    expect(await screen.findByRole('heading', { name: 'Terms and Conditions' })).toBeInTheDocument()
   })
 
   it('keeps rewards balances and history separate from the account wallet', async () => {
@@ -1229,15 +1224,12 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
 
     expect(await screen.findByRole('heading', { name: 'Test Rewards Customer' })).toBeInTheDocument()
     expect(screen.getByText('Available points')).toBeInTheDocument()
-    expect(screen.getByText('1,250', { exact: true })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /shop & redeem/i })).toHaveAttribute('href', '/shop')
-    expect(screen.getByRole('link', { name: /points history/i })).toHaveAttribute('href', '#loyalty-transactions')
+    expect(screen.getAllByText('1,250', { exact: true }).length).toBeGreaterThanOrEqual(1)
+    expect(screen.getByText('Shop & Redeem')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Recent points activity' })).toBeInTheDocument()
     expect(screen.getByText('Points earned')).toBeInTheDocument()
     expect(screen.getByText('Points redeemed')).toBeInTheDocument()
-    expect(screen.getByText('Earn 1 point for every KSh 100 spent on eligible orders. Points are awarded on the net amount after discounts.')).toBeInTheDocument()
-    expect(screen.getByText('Each point is worth KSh 10. Points are applied as a discount on future orders.')).toBeInTheDocument()
-    expect(screen.getByText('Points expire after 365 days.')).toBeInTheDocument()
-    expect(screen.getByText('Up to 100% of an eligible order can be covered by points.')).toBeInTheDocument()
+    expect(screen.getByText('Estimated value')).toBeInTheDocument()
     expect(screen.queryByText('Available wallet balance')).not.toBeInTheDocument()
     expect(screen.queryByText('Account settings')).not.toBeInTheDocument()
     const calls = vi.mocked(fetch).mock.calls.map(([input]) => String(input))
@@ -1246,7 +1238,7 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     expect(calls.some((url) => url.includes('/payments/sumspay/initiate'))).toBe(false)
   })
 
-  it('shows the backend wallet and orders without customer recharge or payment initiation', async () => {
+  it('shows the backend wallet and orders with the M-Pesa-only recharge sheet', async () => {
     window.history.pushState({}, '', '/account')
     localStorage.setItem('pazuri-loyalty-token', 'customer-test-token')
     vi.mocked(fetch).mockImplementation(async (input) => {
@@ -1290,13 +1282,10 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
           programme_active: 'true',
         },
       })
-      if (url.includes('/wallet/balance')) {
+      if (url.includes('/wallet/summary')) {
         return createMockResponse({
           wallet: { id: 51, customer_id: 21, balance: 825, total_deposited: 3200, total_spent: 2375, is_active: true },
-        })
-      }
-      if (url.includes('/wallet/transactions')) {
-        return createMockResponse({
+          totals: { deposited: 3200, spent: 2375 },
           transactions: [{
             id: 61,
             account_id: 51,
@@ -1307,10 +1296,6 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
             status: 'completed',
             created_at: '2026-12-01T10:00:00Z',
           }],
-          total: 1,
-          pages: 1,
-          page: 1,
-          per_page: 20,
         })
       }
       return createMockResponse({})
@@ -1320,22 +1305,21 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     render(<App />)
 
     expect(await screen.findByRole('heading', { name: 'Test Rewards Customer' })).toBeInTheDocument()
-    expect(await screen.findByText('Available wallet balance')).toBeInTheDocument()
-    expect(screen.getByText('Total deposited')).toBeInTheDocument()
-    expect(screen.getByText('Total spent')).toBeInTheDocument()
+    expect(await screen.findByText('Available balance')).toBeInTheDocument()
+    expect(screen.getByText('Deposited')).toBeInTheDocument()
+    expect(screen.getByText('Spent')).toBeInTheDocument()
     expect(await screen.findByText('QA wallet deposit')).toBeInTheDocument()
     expect(screen.getByText('Wallet Deposit')).toBeInTheDocument()
-    expect(screen.getByText('completed')).toBeInTheDocument()
-    expect(document.querySelector('.loyalty-transaction-amount.is-positive')).toHaveTextContent('+KSh 100')
+    expect(document.querySelector('.numeric-text.is-positive')).toHaveTextContent('+KSh 100')
     expect(await screen.findByRole('link', { name: 'PF-ACCOUNT-1' })).toHaveAttribute('href', '/track/PAZ-ACCOUNT-1')
-    expect(screen.getByRole('link', { name: /rewards points/i })).toHaveAttribute('href', '/loyalty')
+    expect(screen.getByRole('button', { name: /reward points/i })).toBeInTheDocument()
     expect(screen.queryByText('Available points')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /recharge|top.?up|add funds/i })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /recharge/i }))
+    expect(await screen.findByRole('dialog', { name: 'Recharge Wallet' })).toBeInTheDocument()
+    expect(screen.getByText('M-Pesa Express')).toBeInTheDocument()
+    expect(screen.queryByText(/credit|debit card|bank transfer/i)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close recharge wallet' }))
     expect(screen.queryByText('Recharge Requests')).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Hide wallet balance' }))
-    expect(screen.getAllByText('••••••').length).toBeGreaterThan(0)
-    await user.click(screen.getByRole('button', { name: 'Show wallet balance' }))
 
     const calls = vi.mocked(fetch).mock.calls.map(([input]) => String(input))
     expect(calls.some((url) => url.includes('/wallet/recharge/'))).toBe(false)
@@ -1742,9 +1726,28 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
   })
 
   it('shows the desktop back-to-store button and mobile home icon on product details', async () => {
+    const originalFetch = vi.mocked(fetch).getMockImplementation()
+    vi.mocked(fetch).mockImplementation(async (input, ...init) => {
+      if (String(input).endsWith('/api/products/1')) {
+        return createMockResponse({
+          product: {
+            id: 1,
+            name: 'Fresh Whole Tilapia',
+            description: 'Fresh lake tilapia, cleaned to order.',
+            category: 'Fish Butchery',
+            price: 760,
+            unit: 'per kg',
+          },
+        })
+      }
+      if (originalFetch) return originalFetch(input, ...init)
+      return createMockResponse({})
+    })
     window.history.pushState({}, '', '/products/1')
     render(<App />)
     await screen.findByRole('heading', { name: 'Fresh Whole Tilapia' })
+    expect(screen.getByRole('img', { name: 'Fresh Whole Tilapia' }))
+      .toHaveAttribute('srcset', expect.stringContaining('fresh-fish-640.webp 640w'))
     expect(screen.getByRole('button', { name: 'Back to store' })).toBeInTheDocument()
     expect(document.querySelector('.detail-back-mobile')).toHaveAttribute('aria-label', 'Back to store homepage')
   })
@@ -1765,6 +1768,90 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     ])
   })
 
+  it('renders structured product specifications without crashing', async () => {
+    const originalFetch = vi.mocked(fetch).getMockImplementation()
+    vi.mocked(fetch).mockImplementation(async (input, ...init) => {
+      if (String(input).endsWith('/api/products/1')) {
+        return createMockResponse({
+          product: {
+            id: 1,
+            name: 'Fresh Whole Tilapia',
+            description: 'Fresh lake tilapia, cleaned to order.',
+            category: 'Fish Butchery',
+            price: 760,
+            unit: 'per kg',
+            stock_quantity: 20,
+            is_available: true,
+            image_url: 'https://res.cloudinary.com/test/image/upload/v1234/tilapia.jpg',
+            specifications: [{
+              label: 'Whole fish',
+              quantity_value: 1,
+              unit: 'kg',
+              pricing_type: 'calculated',
+              price: 760,
+              is_price_overridden: false,
+              is_available: true,
+              sort_order: 0,
+            }],
+          },
+        })
+      }
+      if (originalFetch) return originalFetch(input, ...init)
+      return createMockResponse({})
+    })
+    window.history.pushState({}, '', '/products/1')
+    render(<App />)
+
+    await screen.findByRole('heading', { name: 'Fresh Whole Tilapia', level: 1 })
+    const productImage = screen.getByRole('img', { name: 'Fresh Whole Tilapia' })
+    expect(productImage).toHaveAttribute('src', 'https://res.cloudinary.com/test/image/upload/f_auto,q_auto,w_1200,c_limit/v1234/tilapia.jpg')
+    fireEvent.error(productImage)
+    expect(productImage).toHaveAttribute('src', '/images/products/fresh-fish.jpg')
+    await userEvent.setup().click(screen.getByRole('tab', { name: 'Specifications' }))
+
+    const specificationPanel = screen.getByRole('tabpanel', { name: 'Specifications' })
+    expect(within(specificationPanel).getByText('Whole fish')).toBeInTheDocument()
+    expect(within(specificationPanel).getByText('1 kg')).toBeInTheDocument()
+    expect(within(specificationPanel).getByText('KSh 760')).toBeInTheDocument()
+  })
+
+  it('resolves legacy featured-menu image URLs to existing images', () => {
+    expect(localImage('/images/menu/fish-chips.jpg')).toBe('/images/products/fish-and-chips.jpg')
+    expect(localImage('/images/menu/fillet-chips.jpg')).toBe('/images/products/fish-cuts.jpg')
+  })
+
+  it('shows an error and a way back to the shop when the product request fails', async () => {
+    const originalFetch = vi.mocked(fetch).getMockImplementation()
+    vi.mocked(fetch).mockImplementation(async (input, ...init) => {
+      if (String(input).endsWith('/api/products/1')) throw new TypeError('Failed to fetch')
+      if (originalFetch) return originalFetch(input, ...init)
+      return createMockResponse({})
+    })
+    window.history.pushState({}, '', '/products/1')
+    render(<App />)
+
+    expect(await screen.findByRole('heading', { name: 'Unable to Load Product' })).toBeInTheDocument()
+    expect(screen.getByText(/check your connection and try again/i)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Back to Store' })).toBeInTheDocument()
+  })
+
+  it('renders the admin offers switch from the shared components', async () => {
+    window.history.pushState({}, '', '/admin')
+    localStorage.setItem('pazuri-admin-token', 'test-admin-token')
+    const originalFetch = vi.mocked(fetch).getMockImplementation()
+    vi.mocked(fetch).mockImplementation(async (input, ...init) => {
+      if (String(input).endsWith('/auth/me')) return createMockResponse({ user: { full_name: 'Admin' } })
+      if (originalFetch) return originalFetch(input, ...init)
+      return createMockResponse({})
+    })
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Offers' }))
+
+    expect(await screen.findByRole('checkbox', { name: 'Published' })).toBeInTheDocument()
+  })
+
   it('Add to Cart proceeds to checkout with the selected quantity', async () => {
     const user = userEvent.setup()
     window.history.pushState({}, '', '/shop/fish-butcheries')
@@ -1777,9 +1864,9 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     expect(await screen.findByText('Fresh Whole Tilapia', { selector: '.checkout-order-item strong' })).toBeInTheDocument()
   }, 10000)
 
-  it('creates an order with optional location instructions and no address selection', async () => {
+  it('creates an order with a selected delivery location and building instructions', async () => {
     const originalFetch = vi.mocked(fetch).getMockImplementation()
-    let orderRequest: { customer?: Record<string, unknown>; additional_location_details?: string; destination_id?: number } | undefined
+    let orderRequest: { customer?: Record<string, unknown>; additional_location_details?: string; destination_id?: number; building_location_details?: string } | undefined
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = String(input)
       if (url.includes('/api/delivery/zones')) return createMockResponse({ zones: [langataZone] })
@@ -1787,6 +1874,7 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
       if (url.endsWith('/api/orders') && init?.method === 'POST') {
         orderRequest = JSON.parse(String(init.body))
         return createMockResponse({ order: {
+          id: 2,
           order_number: 'PF-TEST-2',
           tracking_number: 'PAZ-TEST-2',
           total: 760,
@@ -1815,25 +1903,22 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     await user.type(phone, '0712345678')
     expect(phone).toHaveValue('712345678')
     expect(within(shipping).queryByLabelText(/email|first name|last name|city|alternative/i)).not.toBeInTheDocument()
-    const instructions = within(shipping).getByLabelText('Custom Order Location / Instructions')
-    await user.type(instructions, 'Deliver to the side entrance')
-    expect(document.querySelectorAll('.checkout-form input')).toHaveLength(2)
-    expect(document.querySelectorAll('.checkout-form textarea')).toHaveLength(1)
-    expect(document.querySelector('.checkout-total-row')).toHaveTextContent('KSh 760')
+    await chooseCheckoutDestination(user, 'Deliver to the side entrance')
+    expect(document.querySelector('.checkout-total-row')).toHaveTextContent('KSh 860')
 
-    await user.click(screen.getByRole('button', { name: 'PLACE ORDER' }))
+    await user.click(screen.getByRole('button', { name: /place order/i }))
     await waitFor(() => expect(orderRequest).toBeDefined())
     expect(orderRequest?.customer).toEqual(expect.objectContaining({
       name: 'Jane',
       phone: '+254712345678',
     }))
     expect(orderRequest?.customer).not.toHaveProperty('email')
-    expect(orderRequest?.additional_location_details).toBe('Deliver to the side entrance')
-    expect(orderRequest?.destination_id).toBeUndefined()
-    expect(orderRequest?.building_location_details).toBeUndefined()
+    expect(orderRequest?.additional_location_details).toBe('Langata Apartments')
+    expect(orderRequest?.destination_id).toBe(1)
+    expect(orderRequest?.building_location_details).toBe('Deliver to the side entrance')
   })
 
-  it('includes the guest phone when polling a SumsPay order status', async () => {
+  it('includes the guest phone when polling Kopo Kopo order status', async () => {
     const originalFetch = vi.mocked(fetch).getMockImplementation()
     const polledUrls: string[] = []
     vi.mocked(fetch).mockImplementation(async (input, init) => {
@@ -1855,49 +1940,37 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
           items: [{ product_name: 'Fresh Whole Tilapia', quantity: 1, unit_price: 760 }],
         } })
       }
-      if (url.endsWith('/payments/sumspay/initiate')) {
-        return createMockResponse({ payment: {}, order_payment_status: 'PENDING' })
+      if (url.endsWith('/payments/kopokopo/initiate')) {
+        return createMockResponse({ payment: { payment_id: 'PAY-POLL-42', status: 'PENDING' } })
       }
-      if (url.includes('/payments/sumspay/orders/42/status')) {
+      if (url.includes('/payments/kopokopo/status/order/42')) {
         polledUrls.push(url)
         return createMockResponse({
-          payment_status: 'PAID',
-          order_number: 'PF-POLL-42',
-          tracking_number: 'PAZ-POLL-42',
-          items: [],
-          total: 760,
+          payment: { status: 'PAID' },
         })
       }
       if (originalFetch) return originalFetch(input, init)
       return createMockResponse({})
     })
 
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const user = userEvent.setup()
-    const { unmount } = render(<App />)
-    try {
-      await addLiveTilapiaProductToBasket(user)
-      await user.click(screen.getByRole('button', { name: 'CHECKOUT' }))
-      await user.type(screen.getByLabelText('Full Name'), 'Jane')
-      await user.type(screen.getByLabelText('Mobile Number'), '0712345678')
-      await user.click(screen.getByRole('button', { name: 'PLACE ORDER' }))
+    render(<App />)
+    await addLiveTilapiaProductToBasket(user)
+    await user.click(screen.getByRole('button', { name: 'CHECKOUT' }))
+    await user.type(screen.getByLabelText('Full Name'), 'Jane')
+    await user.type(screen.getByLabelText('Mobile Number'), '0712345678')
+    await chooseCheckoutDestination(user)
+    await user.click(screen.getByRole('button', { name: /place order/i }))
+    await waitFor(() => {
+      expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/payments/kopokopo/initiate'))).toBe(true)
+    })
+    await user.click(await screen.findByRole('button', { name: 'Check Payment Status' }))
 
-      await waitFor(() => {
-        expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/payments/sumspay/initiate'))).toBe(true)
-      })
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(3000)
-      })
-
-      expect(polledUrls).toHaveLength(1)
-      expect(polledUrls[0]).toContain('/payments/sumspay/orders/42/status?phone=%2B254712345678')
-    } finally {
-      unmount()
-      vi.useRealTimers()
-    }
+    expect(polledUrls).toHaveLength(1)
+    expect(polledUrls[0]).toContain('/payments/kopokopo/status/order/42?phone=%2B254712345678')
   })
 
-  it('places and tracks a pickup order without login or location details', async () => {
+  it('places and tracks a guest delivery order without account login', async () => {
     const originalFetch = vi.mocked(fetch).getMockImplementation()
     vi.mocked(fetch).mockImplementation(async (input, init) => {
       const url = String(input)
@@ -1919,6 +1992,9 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
           items: [{ product_name: 'Fresh Whole Tilapia', quantity: 1, unit_price: 760 }],
         } })
       }
+      if (url.includes('/payments/kopokopo/status/order/44')) {
+        return createMockResponse({ payment: { status: 'completed' } })
+      }
       if (originalFetch) return originalFetch(input, init)
       return createMockResponse({})
     })
@@ -1926,14 +2002,17 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     const user = userEvent.setup()
     render(<App />)
     await addLiveTilapiaProductToBasket(user)
+    const openBasket = screen.queryByRole('button', { name: /open shopping basket/i })
+    if (openBasket) await user.click(openBasket)
     await user.click(screen.getByRole('button', { name: 'CHECKOUT' }))
     await user.type(screen.getByLabelText('Full Name'), 'Jane')
     await user.type(screen.getByLabelText('Mobile Number'), '0712345678')
-    expect(screen.getByLabelText('Custom Order Location / Instructions')).toHaveValue('')
-    await user.click(screen.getByRole('button', { name: 'PLACE ORDER' }))
+    await chooseCheckoutDestination(user)
+    expect(screen.getByLabelText('Building / Apartment / House / Location Details')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: /place order/i }))
     expect(await screen.findByText('PF-STK-44')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Check Payment Status' }))
     expect(screen.getByRole('heading', { name: 'ORDER PLACED SUCCESSFULLY!' })).toBeInTheDocument()
-    expect(screen.getByText('PENDING CONFIRMATION')).toBeInTheDocument()
     expect(screen.queryByText(/payment confirmed/i)).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'TRACK MY ORDER' }))
     expect(window.location.pathname).toBe('/track/PAZ-STK-44')
@@ -1957,10 +2036,11 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     await user.click(screen.getByRole('button', { name: 'CHECKOUT' }))
     await user.type(screen.getByLabelText('Full Name'), 'Jane')
     await user.type(screen.getByLabelText('Mobile Number'), '0712345678')
-    await user.click(screen.getByRole('button', { name: 'PLACE ORDER' }))
+    await chooseCheckoutDestination(user)
+    await user.click(screen.getByRole('button', { name: /place order/i }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Product is unavailable.')
     expect(orderPosts).toBe(1)
-    expect(screen.getByRole('heading', { name: 'Fresh Whole Tilapia', level: 4 })).toBeInTheDocument()
+    expect(screen.getByText('Fresh Whole Tilapia', { selector: '.checkout-order-item strong' })).toBeInTheDocument()
   })
 
   it('opens the shared basket and checkout from a category dashboard', async () => {
@@ -1971,7 +2051,7 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     const addButtons = await screen.findAllByRole('button', { name: /add to cart/i })
     await user.click(addButtons[0])
     expect(screen.getByText('Your Basket')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Dismiss basket overlay' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Close cart' })).toBeInTheDocument()
     expect(await screen.findByText('Fresh Whole Tilapia')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'CHECKOUT' }))
@@ -2011,9 +2091,8 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     const addButtons = await screen.findAllByRole('button', { name: /add to cart/i })
     await user.click(addButtons[0])
     expect(screen.getByRole('heading', { name: `${category} Demo Sample`, level: 4 })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Close basket' }))
-    await user.click(screen.getByRole('button', { name: 'Pazuri Fish home' }))
-
+    await user.click(screen.getByRole('button', { name: 'Close cart' }))
+    
     const homeBasketButton = await screen.findByRole('button', { name: 'Open shopping cart' })
     expect(homeBasketButton).toHaveTextContent('1')
     await user.click(homeBasketButton)
@@ -2023,6 +2102,9 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
   it('updates cart quantities and completes the simplified checkout', async () => {
     const originalFetch = vi.mocked(fetch).getMockImplementation()
     vi.mocked(fetch).mockImplementation(async (input, ...init) => {
+      if (String(input).includes('/payments/kopokopo/status/order/1')) {
+        return createMockResponse({ payment: { status: 'completed' } })
+      }
       if (originalFetch) return originalFetch(input, ...init)
       return createMockResponse({})
     })
@@ -2031,20 +2113,20 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
 
     await addLiveTilapiaProductToBasket(user)
     await user.click(screen.getByRole('button', { name: 'Increase quantity for Fresh Whole Tilapia' }))
-    const basketSummary = document.querySelector('.basket-summary')
+    const basketSummary = document.querySelector('.cart-summary')
     if (!(basketSummary instanceof HTMLElement)) throw new Error('Expected the basket subtotal.')
     expect(within(basketSummary).getByText(/KSh? 1,520/i)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'CHECKOUT' }))
     await user.type(screen.getByLabelText('Full Name'), 'Alex Customer')
     await user.type(screen.getByLabelText('Mobile Number'), '+254700000000')
-    await user.type(screen.getByLabelText('Custom Order Location / Instructions'), 'Pickup at the shop')
-    await user.click(screen.getByRole('button', { name: 'PLACE ORDER' }))
+    await chooseCheckoutDestination(user, 'Apartment 3B')
+    await user.click(screen.getByRole('button', { name: /place order/i }))
 
     expect(await screen.findByText('PF-TEST-1')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Check Payment Status' }))
     expect(screen.getByRole('heading', { name: 'ORDER PLACED SUCCESSFULLY!' })).toBeInTheDocument()
     expect(screen.getByText(/Thank you for ordering from Pazuri Fish/)).toBeInTheDocument()
-    expect(screen.getByText('PENDING CONFIRMATION')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'TRACK MY ORDER' }))
     expect(window.location.pathname).toBe('/track/PAZ-TEST-1')
     expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/orders'), expect.objectContaining({ method: 'POST' }))
@@ -2053,7 +2135,8 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     )
     expect(JSON.parse(String(createOrderRequest?.[1]?.body))).toEqual(expect.objectContaining({
       customer: expect.objectContaining({ name: 'Alex Customer' }),
-      additional_location_details: 'Pickup at the shop',
+      additional_location_details: 'Langata Apartments',
+      building_location_details: 'Apartment 3B',
     }))
   }, 20000)
 
@@ -2142,13 +2225,13 @@ it('opens loyalty registration and submits a four-digit PIN', async () => {
     await user.click(screen.getByRole('button', { name: 'CHECKOUT' }))
     await user.type(screen.getByLabelText('Full Name'), 'Alex Customer')
     await user.type(screen.getByLabelText('Mobile Number'), '+254700000000')
-    await user.type(screen.getByPlaceholderText('Search estate, landmark, mall or area...'), 'Langata')
-    await user.click(await screen.findByRole('option', { name: /Langata, Nairobi/ }))
-    await user.click(screen.getByRole('button', { name: 'PLACE ORDER' }))
+    await chooseCheckoutDestination(user)
+    await user.click(screen.getByRole('button', { name: /place order/i }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Product is unavailable.')
     expect(screen.queryByRole('heading', { name: 'ORDER PLACED SUCCESSFULLY!' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Cart, 1 item' })).toBeInTheDocument()
+    expect(screen.getByText('Fresh Whole Tilapia', { selector: '.checkout-order-item strong' })).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem('pazuri-cart-v1') || '[]')).toHaveLength(1)
   }, 20000)
 })
 

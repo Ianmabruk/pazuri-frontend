@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { adminApi, api, apiUrl, authApi, clearApiCache, publicApi } from './api'
+import { adminApi, api, apiUrl, authApi, clearApiCache, kopokopoApi, publicApi } from './api'
 
 describe('authApi', () => {
   afterEach(() => {
@@ -73,6 +73,33 @@ describe('authApi', () => {
     expect(fetchMock.mock.calls[0][1].cache).toBe('no-store')
   })
 
+  it('fetches business-hour status without using the GET cache', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({
+        business_hours: {
+          timezone: 'Africa/Nairobi',
+          schedule: {},
+          manual_status: 'OPEN',
+          ordering_enabled: true,
+          is_open: true,
+          can_order: true,
+          next_open_at: null,
+          message: 'Pazuri Fish is open for online orders 24/7.',
+        },
+      }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await publicApi.businessHours.status()
+    await publicApi.businessHours.status()
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(fetchMock.mock.calls[0][1].cache).toBe('no-store')
+  })
+
   it('does not share authenticated GET responses between customer tokens', async () => {
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const authorization = new Headers(init?.headers).get('Authorization')
@@ -108,6 +135,22 @@ describe('authApi', () => {
     await adminApi.offers.list('admin-token')
 
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('serializes request parameters into the URL without passing them to fetch', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ payment: null }),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await kopokopoApi.getStatusByOrder(42, '+254 712 345 678')
+
+    const [requestUrl, requestOptions] = fetchMock.mock.calls[0]
+    expect(new URL(String(requestUrl), 'http://localhost').searchParams.get('phone')).toBe('+254 712 345 678')
+    expect(requestOptions).not.toHaveProperty('params')
   })
 })
 

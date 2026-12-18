@@ -52,8 +52,6 @@ export default function CategoryShopPage() {
   const [cart, setCart] = useState<CartItem[]>(() => {
     return readCartItems()
   })
-  const [basketOpen, setBasketOpen] = useState(false)
-  const [recentlyAddedId, setRecentlyAddedId] = useState<number | null>(null)
   const [searchQuery, setSearchQuery] = useState(() => searchParams.get('search') || '')
   const [showOutOfStock, setShowOutOfStock] = useState(false)
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: number; name: string } | null>(null)
@@ -155,15 +153,13 @@ export default function CategoryShopPage() {
     const currentQuantity = cart.find((item) => item.id === product.id)?.quantity ?? 0
     if (product.is_available === false || stock <= 0 || currentQuantity >= stock) return
 
-    setBasketOpen(true)
-    setCart((current) => {
-      const existing = current.find((item) => item.id === product.id)
-      return existing
-        ? current.map((item) => item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item)
-        : [...current, { ...product, quantity: 1, price: getProductPricing(product).price, image: localImage(product.image_url || product.image) }]
-    })
-    setRecentlyAddedId(product.id)
-    window.setTimeout(() => setRecentlyAddedId((current) => current === product.id ? null : current), 1400)
+    const existing = cart.find((item) => item.id === product.id)
+    const nextCart = existing
+      ? cart.map((item) => item.id === product.id ? { ...item, quantity: item.quantity + 1 } : item)
+      : [...cart, { ...product, quantity: 1, price: getProductPricing(product).price, image: localImage(product.image_url || product.image) }]
+    writeCartItems(nextCart)
+    setCart(nextCart)
+    navigate('/cart')
   }
 
   const cartTotal = cart.reduce((total, item) => total + getProductPricing(item).price * item.quantity, 0)
@@ -206,13 +202,7 @@ export default function CategoryShopPage() {
     return true
   })
 
-  const openCart = () => {
-    if (window.location.pathname === '/') {
-      window.dispatchEvent(new Event('pazuri:open-cart'))
-    } else {
-      navigate('/', { state: { openCart: true } })
-    }
-  }
+  const openCart = () => navigate('/cart')
 
   return (
     <div className="category-shop-page">
@@ -292,56 +282,6 @@ export default function CategoryShopPage() {
           </>
         )}
       </main>
-
-      {basketOpen ? <button type="button" className="basket-overlay" aria-label="Dismiss basket overlay" onClick={() => setBasketOpen(false)} /> : null}
-      <aside className={basketOpen ? 'basket-drawer open' : 'basket-drawer'} aria-live="polite" aria-hidden={!basketOpen} inert={!basketOpen}>
-        <div className="basket-header">
-          <div className="basket-heading">
-            <PazuriBrand className="basket-brand" />
-            <div>
-              <span className="checkout-eyebrow">SHOPPING CART</span>
-              <h3>Your Basket</h3>
-            </div>
-          </div>
-          <button type="button" aria-label="Close basket" onClick={() => setBasketOpen(false)}><X size={18} /></button>
-        </div>
-        {cart.length === 0 ? (
-          <div className="basket-empty">
-            <p>Your basket is empty.</p>
-            <button type="button" className="brand-action-button" onClick={() => setBasketOpen(false)}>Continue Shopping</button>
-          </div>
-        ) : (
-          <>
-            <div className="basket-items">
-              {cart.map((item) => (
-                <div key={item.id} className="basket-item">
-                  <StorefrontImage className="basket-item-image" source={item.image_url || item.image} alt="" sizes="58px" loading="eager" />
-                  <div className="basket-item-copy">
-                    <h4>{item.name}</h4>
-                    <p><span className="numeric">{formatKsh(getProductPricing(item).price)}</span> {item.unit || 'each'}</p>
-                    {item.demo_only ? <span className="demo-cart-label">Demo item · not orderable</span> : null}
-                    <div className="basket-controls">
-                      <div className="quantity-box">
-                        <button type="button" onClick={() => updateQuantity(item.id, -1)} aria-label={`Decrease quantity for ${item.name}`}><Minus size={14} /></button>
-                        <span className="numeric">{item.quantity}</span>
-                        <button type="button" onClick={() => updateQuantity(item.id, 1)} aria-label={`Increase quantity for ${item.name}`}><Plus size={14} /></button>
-                      </div>
-                      <button type="button" className="inline-remove" onClick={() => removeFromCart(item.id)}>Remove</button>
-                    </div>
-                  </div>
-                  <strong className="basket-item-subtotal numeric">{formatKsh(getProductPricing(item).price * item.quantity)}</strong>
-                </div>
-              ))}
-            </div>
-            <div className="basket-summary">
-              <div><span>Subtotal</span><strong className="numeric">{formatKsh(cartTotal)}</strong></div>
-              <button type="button" className="clear-button" onClick={() => setCart([])}>Remove all</button>
-            </div>
-            <button type="button" className="checkout-button" onClick={() => { setBasketOpen(false); navigate('/#checkout'); }}>CHECKOUT</button>
-            <button type="button" className="continue-shopping" onClick={() => setBasketOpen(false)}>Continue shopping</button>
-          </>
-        )}
-      </aside>
 
       <ConfirmDialog
         isOpen={!!deleteConfirm}

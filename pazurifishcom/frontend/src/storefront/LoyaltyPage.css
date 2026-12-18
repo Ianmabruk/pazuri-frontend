@@ -1542,3 +1542,256 @@
     padding-left: 8px;
   }
 }
+
+.loyalty-page.account-page {
+  padding-bottom: 84px;
+  background: #f4f7f9;
+}
+
+.loyalty-account-topbar {
+  padding-right: 14px;
+  padding-left: 14px;
+}
+
+.loyalty-rewards-dashboard.account-main {
+  width: min(100%, 720px);
+  margin: 0 auto;
+  padding: 16px 14px 24px;
+}
+
+.loyalty-rewards-overview .loyalty-metrics-grid {
+  margin-top: 12px;
+}
+
+.loyalty-points-card .account-wallet-top strong {
+  font-size: 31px;
+}
+
+.loyalty-points-value {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  color: #fff;
+}
+
+.loyalty-points-value strong {
+  font-size: 31px;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+
+.loyalty-points-value span {
+  color: #dbeafe;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.loyalty-points-card .account-wallet-top strong span {
+  font-size: 0.42em;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.loyalty-rewards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.loyalty-reward-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #e4e9ee;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 5px 18px rgba(15, 23, 42, 0.035);
+}
+
+.loyalty-reward-card__image {
+  height: 150px;
+  overflow: hidden;
+  background: #f1f5f9;
+}
+
+.loyalty-reward-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.loyalty-reward-image.placeholder {
+  display: grid;
+  place-items: center;
+  color: #0e7490;
+  background: linear-gradient(145deg, #eff6ff, #fff7ed);
+}
+
+.loyalty-reward-card__body {
+  padding: 14px;
+}
+
+.loyalty-reward-card__name {
+  margin: 0 0 5px;
+  color: #0f172a;
+  font-size: 14px;
+  font-weight: 750;
+}
+
+.loyalty-reward-card__desc {
+  min-height: 38px;
+  margin: 0 0 10px;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.loyalty-reward-card__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.loyalty-reward-card__points {
+  color: #ea580c;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.loyalty-reward-card__category {
+  max-width: 55%;
+  overflow: hidden;
+  color: #64748b;
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.loyalty-redeem-button {
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: #f97316;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.loyalty-redeem-button:hover {
+  background: #ea580c;
+}
+
+.loyalty-redeem-button:disabled {
+  border: 1px solid #e4e9ee;
+  background: #f1f5f9;
+  color: #94a3b8;
+  cursor: not-allowed;
+}
+
+.loyalty-activity-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.loyalty-activity-head,
+.loyalty-activity-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.3fr) minmax(90px, 0.8fr) 70px 70px;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+}
+
+.loyalty-activity-head {
+  border-bottom: 1px solid #edf1f4;
+  color: #94a3b8;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+}
+
+.loyalty-activity-row {
+  min-height: 64px;
+  border-bottom: 1px solid #edf1f4;
+  color: #64748b;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.loyalty-activity-row:last-child {
+  border-bottom: 0;
+}
+
+.loyalty-activity-row > strong,
+.loyalty-activity-row > span:last-child {
+  color: #0f172a;
+  text-align: right;
+}
+
+.loyalty-activity-type {
+  width: fit-content;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 8px;
+  text-transform: uppercase;
+}
+
+.loyalty-activity-type--redeemed,
+.loyalty-activity-type--redemption {
+  background: #fff7ed;
+  color: #b45309;
+}
+
+.loyalty-rewards-dashboard .loyalty-metric-card {
+  border: 1px solid #e4e9ee;
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 5px 18px rgba(15, 23, 42, 0.035);
+}
+
+@media (max-width: 680px) {
+  .loyalty-rewards-dashboard.account-main {
+    padding: 16px 14px 24px;
+  }
+
+  .loyalty-points-card .account-wallet-top {
+    flex-direction: row;
+  }
+
+  .loyalty-points-card .account-wallet-top strong {
+    font-size: 28px;
+  }
+
+  .loyalty-rewards-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .loyalty-reward-card__image {
+    height: 170px;
+  }
+
+  .loyalty-activity-head {
+    display: none;
+  }
+
+  .loyalty-activity-row {
+    grid-template-columns: 1fr auto;
+    gap: 7px 10px;
+    padding: 12px 14px;
+  }
+
+  .loyalty-activity-row > span:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .loyalty-activity-row > strong,
+  .loyalty-activity-row > span:last-child {
+    text-align: right;
+  }
+}

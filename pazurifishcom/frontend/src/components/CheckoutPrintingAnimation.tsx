@@ -23,6 +23,7 @@ export interface CheckoutPrintingAnimationProps extends React.HTMLAttributes<HTM
   onContinueShopping?: () => void
   onViewOrder?: () => void
   onPrint?: () => void
+  onCheckStatus?: () => void
   showContinueShopping?: boolean
   showViewOrder?: boolean
   showPrint?: boolean
@@ -55,6 +56,7 @@ const CheckoutPrintingAnimationComponent = forwardRef<CheckoutPrintingAnimationR
   onContinueShopping,
   onViewOrder,
   onPrint,
+  onCheckStatus,
   showContinueShopping = true,
   showViewOrder = true,
   showPrint = true,
@@ -99,7 +101,7 @@ const CheckoutPrintingAnimationComponent = forwardRef<CheckoutPrintingAnimationR
               {orderDiscount ? <div><span>Discount</span><strong>-{formatKsh(orderDiscount)}</strong></div> : null}
               {orderSubtotal !== undefined ? <div><span>Subtotal</span><strong>{formatKsh(orderSubtotal)}</strong></div> : null}
               {orderTotal !== undefined ? <div className="checkout-result-total"><span>Total</span><strong>{formatKsh(orderTotal)}</strong></div> : null}
-              {orderStatus ? <p>Order status: <strong>{orderStatus.replaceAll('_', ' ')}</strong></p> : null}
+              {orderStatus ? <p>Order status: <strong>{orderStatus.replace(/_/g, ' ')}</strong></p> : null}
             </div>
           )}
           {(customerName || customerPhone) ? <p className="checkout-result-customer">{customerName ? `${customerName} · ` : ''}{customerPhone ? formatKenyanPhone(customerPhone) : ''}</p> : null}
@@ -107,6 +109,11 @@ const CheckoutPrintingAnimationComponent = forwardRef<CheckoutPrintingAnimationR
           {createdAt ? <p className="checkout-result-date">{new Date(createdAt).toLocaleString()}</p> : null}
         </div>
         <div className="checkout-printing-actions">
+          {isPending && onCheckStatus ? (
+            <button type="button" className="checkout-check-status" onClick={() => onCheckStatus?.()}>
+              Check Payment Status
+            </button>
+          ) : null}
           {isSuccess && showPrint ? <button type="button" onClick={() => onPrint?.()}><Printer size={18} aria-hidden="true" />Print confirmation</button> : null}
           {isSuccess && showViewOrder ? <button type="button" onClick={() => onViewOrder?.()}><Eye size={18} aria-hidden="true" />{viewOrderLabel}</button> : null}
           {showContinueShopping ? <button type="button" onClick={() => onContinueShopping?.()}>{continueLabel || 'Continue Shopping'}</button> : null}

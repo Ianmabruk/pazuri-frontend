@@ -10,6 +10,18 @@ export const APPROVED_PRODUCT_CATEGORIES = [
 
 export type Category = 'All Products' | typeof APPROVED_PRODUCT_CATEGORIES[number]
 
+export type ProductSpecification = {
+  id?: number
+  label: string
+  quantity_value?: number
+  unit?: string
+  pricing_type?: string
+  price?: number
+  is_price_overridden?: boolean
+  is_available?: boolean
+  sort_order?: number
+}
+
 export type HomepageCategory = {
   id: number
   name: string
@@ -36,7 +48,7 @@ export type Product = {
   stock_quantity?: number
   minimum_stock?: number
   is_available?: boolean
-  specifications?: string
+  specifications?: string | ProductSpecification[]
   demo_only?: boolean
   featured?: boolean
   status?: 'Active' | 'Draft' | 'Out of Stock'
@@ -68,6 +80,7 @@ export type CartItem = Product & {
   quantity: number
   variation_id?: number
   variation_name?: string
+  menu_poster_id?: number
 }
 
 export const CART_STORAGE_KEY = 'pazuri-cart-v1'
@@ -79,9 +92,14 @@ export const normalizeCartItems = (value: unknown): CartItem[] => {
   value.forEach((entry) => {
     if (!entry || typeof entry !== 'object') return
     const item = entry as CartItem
-    if (!Number.isInteger(item.id) || item.id <= 0) return
+    const isMenuPoster = Number.isInteger(item.menu_poster_id) && Number(item.menu_poster_id) > 0
+    if (!Number.isInteger(item.id) || (isMenuPoster
+      ? item.id !== -Number(item.menu_poster_id)
+      : item.id <= 0)) return
     const quantity = Math.max(1, Math.floor(Number(item.quantity) || 1))
-    const cartKey = `${item.id}:${item.variation_id || 0}`
+    const cartKey = isMenuPoster
+      ? `poster:${item.menu_poster_id}`
+      : `product:${item.id}:${item.variation_id || 0}`
     const existing = normalized.get(cartKey)
     if (existing) {
       existing.quantity += quantity
@@ -270,6 +288,35 @@ export type WalletAccount = {
   created_at?: string
 }
 
+
+
+export type LoyaltyRewardProduct = {
+  id: number
+  name: string
+  description: string
+  image_url: string
+  points_required: number
+  min_available_points: number
+  category: string
+  is_active: boolean
+  display_order: number
+  created_at?: string
+  updated_at?: string
+}
+
+export type LoyaltyRedemptionRequest = {
+  id: number
+  account_id: number
+  reward_product_id: number
+  points_required: number
+  status: string
+  admin_id?: number
+  rejection_reason?: string
+  created_at?: string
+  updated_at?: string
+  processed_at?: string
+}
+
 export type WalletTransaction = {
   id: number
   account_id: number
@@ -380,7 +427,8 @@ export type Order = {
   whatsapp_status: string
   items: Array<{
     id: number
-    product_id: number
+    product_id: number | null
+    menu_poster_id?: number | null
     product_name: string
     quantity: number
     unit_price: number
@@ -402,6 +450,7 @@ export type Order = {
   additional_location_details: string
   building_location_details?: string
   dispatch_hub: string | null
+  paid_at?: string
 }
 
 export type DeliveryZone = {
@@ -584,8 +633,16 @@ const imageDimensions: Record<string, { width: number; height: number }> = {
 
 export const FALLBACK_PRODUCT_IMAGE = '/images/products/fresh-fish.jpg'
 
+const legacyMenuImageAliases: Record<string, string> = {
+  '/images/menu/fish-chips.jpg': '/images/products/fish-and-chips.jpg',
+  '/images/menu/fillet-chips.jpg': '/images/products/fish-cuts.jpg',
+  '/images/menu/tilapia-wet-fry.jpg': '/images/products/kitchen-meal.jpg',
+  '/images/menu/chips-fish-fingers.jpg': '/images/products/fish-and-chips.jpg',
+}
+
 export const localImage = (source?: string, fallback = FALLBACK_PRODUCT_IMAGE) => {
   if (!source) return fallback
+  if (legacyMenuImageAliases[source]) return legacyMenuImageAliases[source]
   const photoId = source.match(/photo-[\w-]+/)?.[0]
   return photoId && knownLocalImages[photoId] ? knownLocalImages[photoId] : source
 }
@@ -594,6 +651,11 @@ type StorefrontImageProps = Omit<ImgHTMLAttributes<HTMLImageElement>, 'src' | 's
   source?: string
   fallback?: string
   sizes?: string
+  loading?: 'lazy' | 'eager'
+  fetchPriority?: 'high' | 'auto' | 'low'
+  decoding?: 'async' | 'sync'
+  onError?: ImgHTMLAttributes<HTMLImageElement>['onError']
+  mainImage?: boolean
 }
 
 export function StorefrontImage({
@@ -601,8 +663,10 @@ export function StorefrontImage({
   fallback = FALLBACK_PRODUCT_IMAGE,
   sizes = '(max-width: 760px) 72vw, (max-width: 980px) 30vw, 25vw',
   loading = 'lazy',
+  fetchPriority: _fetchPriority = 'auto',
   decoding = 'async',
   onError,
+  mainImage = false,
   ...imageProps
 }: StorefrontImageProps) {
   const image = localImage(source, fallback)
@@ -611,9 +675,15 @@ export function StorefrontImage({
   const optimizedImage = dimensions
     ? image.replace(/\.(?:jpg|png)$/i, '-1000.webp')
     : image
+  const lowResImage = dimensions
+    ? image.replace(/\.(?:jpg|png)$/i, '-640.webp')
+    : image
   const srcSet = dimensions
-    ? `${image.replace(/\.(?:jpg|png)$/i, '-640.webp')} 640w, ${optimizedImage} 1000w`
+    ? `${lowResImage} 640w, ${optimizedImage} 1000w`
     : undefined
+
+  const effectiveLoading = mainImage && loading !== 'lazy' ? 'eager' : loading
+  const effectiveFetchPriority = mainImage ? 'high' : (_fetchPriority === 'high' ? 'high' : 'auto')
 
   return (
     <img
@@ -623,8 +693,9 @@ export function StorefrontImage({
       sizes={srcSet ? sizes : undefined}
       width={dimensions?.width}
       height={dimensions?.height}
-      loading={loading}
+      loading={effectiveLoading}
       decoding={decoding}
+      fetchPriority={effectiveFetchPriority}
       onError={(event) => {
         onError?.(event)
         const target = event.currentTarget

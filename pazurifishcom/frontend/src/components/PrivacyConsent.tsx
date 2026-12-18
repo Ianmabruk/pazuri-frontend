@@ -34,14 +34,15 @@ export function PrivacyConsent() {
   }, [])
 
   const save = (status: PrivacyConsentRecord['status'], next: PrivacyPreferences) => {
+    const savedPreferences: PrivacyPreferences = { ...next, essential: true }
     writePrivacyConsent({
       status,
-      preferences: { essential: true, ...next },
+      preferences: savedPreferences,
       timestamp: new Date().toISOString(),
       policyVersion: '1.0',
       mechanismVersion: '1',
     })
-    setPreferences(next)
+    setPreferences(savedPreferences)
     setOpen(false)
   }
 

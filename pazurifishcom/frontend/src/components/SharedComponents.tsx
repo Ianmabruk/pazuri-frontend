@@ -7,12 +7,13 @@ import {
   type InputHTMLAttributes,
   type TextareaHTMLAttributes,
   type SelectHTMLAttributes,
+  type CSSProperties,
   type ReactNode,
   type FC,
   useMemo,
   useState,
 } from 'react'
-import { X, Loader2, ChevronDown, Plus, ShoppingBag, Home, Package, Gift, Tag, Search } from 'lucide-react'
+import { X, Loader2, ChevronDown, Plus, ShoppingBag, Home, Package, Gift, Tag, Search, Check, Trash2, Edit, Eye, GripVertical, MoreHorizontal, RotateCcw, Save, AlertCircle, ChevronUp, ChevronLeft, ChevronRight, Upload, Monitor, Smartphone } from 'lucide-react'
 import { StorefrontImage, type Product } from '../storefront/shared'
 
 // ============================================================
@@ -1040,6 +1041,513 @@ export const Container: FC<ContainerProps> = ({ children, size = 'default', clas
   return (
     <div className={`container ${sizeClasses[size]} ${className}`}>
       {children}
+    </div>
+  )
+}
+
+// ============================================================
+// ADMIN SHARED COMPONENTS
+// ============================================================
+
+export interface AdminPageHeaderProps {
+  title: string
+  subtitle?: string
+  kicker?: string
+  actions?: ReactNode
+  breadcrumb?: Array<{ label: string; href?: string; onClick?: () => void }>
+}
+
+export const AdminPageHeader: FC<AdminPageHeaderProps> = ({
+  title,
+  subtitle,
+  kicker,
+  actions,
+  breadcrumb,
+}) => {
+  return (
+    <header className="admin-page-header">
+      {breadcrumb && (
+        <nav className="admin-breadcrumb" aria-label="Breadcrumb">
+          <ol className="flex items-center gap-2 text-sm text-tertiary">
+            {breadcrumb.map((item, index) => (
+              <li key={item.label} className="flex items-center gap-2">
+                {index > 0 && <ChevronRight size={12} color="var(--admin-text-muted)" />}
+                {item.href || item.onClick ? (
+                  <a
+                    href={item.href}
+                    onClick={item.onClick}
+                    className="hover:text-primary transition-colors"
+                  >
+                    {item.label}
+                  </a>
+                ) : (
+                  <span className="text-primary font-medium">{item.label}</span>
+                )}
+              </li>
+            ))}
+          </ol>
+        </nav>
+      )}
+      <div className="admin-page-header-content">
+        {kicker && <span className="admin-section-kicker">{kicker}</span>}
+        <h1 className="admin-page-title">{title}</h1>
+        {subtitle && <p className="admin-page-subtitle">{subtitle}</p>}
+      </div>
+      {actions && <div className="admin-page-header-actions">{actions}</div>}
+    </header>
+  )
+}
+
+export interface AdminCardProps {
+  children: ReactNode
+  className?: string
+  style?: CSSProperties
+  hover?: boolean
+  padded?: boolean
+  header?: ReactNode
+  footer?: ReactNode
+}
+
+export const AdminCard: FC<AdminCardProps> = ({
+  children,
+  className = '',
+  style,
+  hover = false,
+  padded = true,
+  header,
+  footer,
+}) => {
+  return (
+    <div className={`admin-card ${hover ? 'admin-card-hover' : ''} ${className}`} style={style}>
+      {header && <div className="admin-card-header">{header}</div>}
+      <div className={padded ? 'admin-card-body' : 'admin-card-body-no-padding'}>
+        {children}
+      </div>
+      {footer && <div className="admin-card-footer">{footer}</div>}
+    </div>
+  )
+}
+
+export interface AdminSectionHeaderProps {
+  title: string
+  subtitle?: string
+  action?: ReactNode
+  count?: number | string
+}
+
+export const AdminSectionHeader: FC<AdminSectionHeaderProps> = ({
+  title,
+  subtitle,
+  action,
+  count,
+}) => {
+  return (
+    <div className="admin-section-header">
+      <div>
+        <h3 className="admin-section-title">{title}</h3>
+        {subtitle && <p className="admin-section-subtitle">{subtitle}</p>}
+      </div>
+      <div className="admin-section-header-actions">
+        {count !== undefined && (
+          <span className="admin-items-count">
+            {count} {count === 1 ? 'item' : 'items'}
+          </span>
+        )}
+        {action}
+      </div>
+    </div>
+  )
+}
+
+export interface AdminStatusBadgeProps {
+  status: 'active' | 'inactive' | 'pending' | 'scheduled' | 'expired' | 'draft' | 'published' | 'archived'
+  label?: string
+  size?: 'sm' | 'md'
+}
+
+export const AdminStatusBadge: FC<AdminStatusBadgeProps> = ({
+  status,
+  label,
+  size = 'md',
+}) => {
+  const statusConfig: Record<string, { bg: string; color: string; defaultLabel: string }> = {
+    active: { bg: 'var(--admin-success-light)', color: 'var(--admin-success)', defaultLabel: 'Active' },
+    inactive: { bg: 'var(--admin-bg)', color: 'var(--admin-text-muted)', defaultLabel: 'Inactive' },
+    pending: { bg: 'var(--admin-warning-light)', color: 'var(--admin-warning)', defaultLabel: 'Pending' },
+    scheduled: { bg: 'var(--admin-warning-light)', color: 'var(--admin-warning)', defaultLabel: 'Scheduled' },
+    expired: { bg: 'var(--admin-error-light)', color: 'var(--admin-error)', defaultLabel: 'Expired' },
+    draft: { bg: 'var(--admin-bg)', color: 'var(--admin-text-muted)', defaultLabel: 'Draft' },
+    published: { bg: 'var(--admin-primary-light)', color: 'var(--admin-primary)', defaultLabel: 'Published' },
+    archived: { bg: 'var(--admin-bg)', color: 'var(--admin-text-muted)', defaultLabel: 'Archived' },
+  }
+
+  const config = statusConfig[status] || statusConfig.inactive
+  const displayLabel = label || config.defaultLabel
+
+  return (
+    <span
+      className={`admin-status-badge ${size === 'sm' ? 'admin-status-badge-sm' : ''}`}
+      style={{ backgroundColor: config.bg, color: config.color }}
+    >
+      {displayLabel}
+    </span>
+  )
+}
+
+export interface AdminProductRowProps {
+  product: {
+    id: number
+    name: string
+    image_url?: string
+    price: number
+    category: string
+    is_available: boolean
+    stock_quantity: number
+    display_order?: number
+    visible?: boolean
+  }
+  onEdit: () => void
+  onDelete: () => void
+  onReorder?: (direction: 'up' | 'down') => void
+  canReorderUp?: boolean
+  canReorderDown?: boolean
+  showDragHandle?: boolean
+}
+
+export const AdminProductRow: FC<AdminProductRowProps> = ({
+  product,
+  onEdit,
+  onDelete,
+  onReorder,
+  canReorderUp,
+  canReorderDown,
+  showDragHandle = true,
+}) => {
+  return (
+    <tr className="admin-table-row">
+      {showDragHandle && (
+        <td className="admin-table-cell admin-drag-cell">
+          <button
+            type="button"
+            className="admin-drag-handle"
+            aria-label="Drag to reorder"
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            <GripVertical size={16} />
+          </button>
+        </td>
+      )}
+      <td className="admin-table-cell admin-thumbnail-cell">
+        {product.image_url ? (
+          <img src={product.image_url} alt={product.name} className="admin-thumbnail" />
+        ) : (
+          <div className="admin-thumbnail admin-thumbnail-placeholder">🍽️</div>
+        )}
+      </td>
+      <td className="admin-table-cell">
+        <span className="admin-product-name">{product.name}</span>
+        <span className="admin-product-category">{product.category}</span>
+      </td>
+      <td className="admin-table-cell admin-price-cell">
+        <strong>{product.price.toLocaleString()}</strong>
+        <span className="admin-unit">KSh</span>
+      </td>
+      <td className="admin-table-cell">
+        <AdminStatusBadge status={product.is_available ? 'active' : 'inactive'} size="sm" />
+      </td>
+      <td className="admin-table-cell admin-stock-cell">
+        {product.stock_quantity}
+        {product.stock_quantity <= 10 && <AdminStatusBadge status="pending" size="sm" label="Low" />}
+      </td>
+      <td className="admin-table-cell admin-actions-cell">
+        <div className="admin-action-buttons">
+          {onReorder && canReorderUp && (
+            <button type="button" className="admin-action-btn" onClick={() => onReorder('up')} aria-label="Move up">
+              <ChevronUp size={14} />
+            </button>
+          )}
+          {onReorder && canReorderDown && (
+            <button type="button" className="admin-action-btn" onClick={() => onReorder('down')} aria-label="Move down">
+              <ChevronDown size={14} />
+            </button>
+          )}
+          <button type="button" className="admin-action-btn" onClick={onEdit} aria-label="Edit">
+            <Edit size={14} />
+          </button>
+          <button type="button" className="admin-action-btn admin-action-btn-delete" onClick={onDelete} aria-label="Delete">
+            <Trash2 size={14} />
+          </button>
+        </div>
+      </td>
+    </tr>
+  )
+}
+
+export interface AdminTabsProps {
+  value: string
+  onChange: (value: string) => void
+  tabs: Array<{ value: string; label: string; icon?: ReactNode; count?: number }>
+  className?: string
+}
+
+export const AdminTabs: FC<AdminTabsProps> = ({ value, onChange, tabs, className = '' }) => {
+  return (
+    <div className={`admin-tabs ${className}`} role="tablist">
+      {tabs.map((tab) => (
+        <button
+          key={tab.value}
+          type="button"
+          role="tab"
+          aria-selected={value === tab.value}
+          aria-controls={`panel-${tab.value}`}
+          id={`tab-${tab.value}`}
+          className={`admin-tab ${value === tab.value ? 'admin-tab-active' : ''}`}
+          onClick={() => onChange(tab.value)}
+        >
+          {tab.icon && <span className="admin-tab-icon">{tab.icon}</span>}
+          <span>{tab.label}</span>
+          {tab.count !== undefined && (
+            <span className="admin-tab-count">{tab.count}</span>
+          )}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export interface AdminFormGroupProps {
+  label: string
+  required?: boolean
+  hint?: string
+  error?: string
+  children: ReactNode
+  className?: string
+  style?: CSSProperties
+}
+
+export const AdminFormGroup: FC<AdminFormGroupProps> = ({
+  label,
+  required,
+  hint,
+  error,
+  children,
+  className = '',
+  style,
+}) => {
+  const id = label.toLowerCase().replace(/\s+/g, '-')
+  return (
+    <div className={`admin-form-group ${error ? 'admin-form-group-error' : ''} ${className}`} style={style}>
+      <label htmlFor={id} className="admin-form-label">
+        {label}
+        {required && <span className="admin-required" aria-hidden="true">*</span>}
+      </label>
+      <div id={id}>{children}</div>
+      {error && <p className="admin-form-error" role="alert">{error}</p>}
+      {hint && !error && <p className="admin-form-hint">{hint}</p>}
+    </div>
+  )
+}
+
+export interface AdminImageUploadProps {
+  value: string
+  onChange: (url: string) => void
+  onUpload: (file: File) => Promise<void>
+  label?: string
+  hint?: string
+  previewHeight?: number
+}
+
+export const AdminImageUpload: FC<AdminImageUploadProps> = ({
+  value,
+  onChange,
+  onUpload,
+  label = 'Image',
+  hint,
+  previewHeight = 120,
+}) => {
+  const [preview, setPreview] = useState<string>('')
+
+  const handleFileSelect = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    if (!file) return
+
+    if (!file.type.startsWith('image/')) {
+      alert('Please select an image file.')
+      return
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      alert('Image must be 5 MB or smaller.')
+      return
+    }
+
+    // Create preview
+    const previewUrl = URL.createObjectURL(file)
+    setPreview(previewUrl)
+
+    try {
+      await onUpload(file)
+    } catch (error) {
+      URL.revokeObjectURL(previewUrl)
+      setPreview('')
+      alert(error instanceof Error ? error.message : 'Upload failed')
+    }
+  }
+
+  const removeImage = () => {
+    if (preview) URL.revokeObjectURL(preview)
+    setPreview('')
+    onChange('')
+  }
+
+  const displayPreview = preview || value
+
+  return (
+    <AdminFormGroup label={label} hint={hint}>
+      <div className="admin-image-upload">
+        {displayPreview && (
+          <div className="admin-image-preview">
+            <img src={displayPreview} alt="Preview" style={{ maxHeight: previewHeight }} />
+            <button type="button" className="admin-image-remove" onClick={removeImage} aria-label="Remove image">
+              <X size={16} />
+            </button>
+          </div>
+        )}
+        <label className="btn btn-secondary admin-upload-label">
+          <Upload size={18} />
+          {displayPreview ? 'Change Image' : 'Upload Image'}
+          <input type="file" accept="image/*" className="sr-only" onChange={handleFileSelect} />
+        </label>
+      </div>
+    </AdminFormGroup>
+  )
+}
+
+// Form Switch Component
+export interface AdminFormSwitchProps {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  label?: string
+  disabled?: boolean
+  className?: string
+}
+
+export const AdminFormSwitch: FC<AdminFormSwitchProps> = ({
+  checked,
+  onChange,
+  label,
+  disabled = false,
+  className = '',
+}) => {
+  const id = label?.toLowerCase().replace(/\s+/g, '-') || 'switch'
+  
+  return (
+    <label className={`admin-form-switch ${className}`}>
+      <input
+        type="checkbox"
+        id={id}
+        className="admin-form-switch-input"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        disabled={disabled}
+      />
+      <span className="admin-form-switch-track"></span>
+      <span className="admin-form-switch-thumb"></span>
+      {label && <span className="admin-form-switch-label">{label}</span>}
+    </label>
+  )
+}
+
+export interface AdminDragDropListProps<T> {
+  items: T[]
+  renderItem: (item: T, index: number, moveUp: () => void, moveDown: () => void, onEdit: () => void, onDelete: () => void) => ReactNode
+  onReorder: (fromIndex: number, toIndex: number) => void
+  emptyMessage?: string
+  addButtonLabel?: string
+  onAdd?: () => void
+}
+
+export function AdminDragDropList<T>({
+  items,
+  renderItem,
+  onReorder,
+  emptyMessage = 'No items yet. Click "Add" to get started.',
+  addButtonLabel = 'Add Item',
+  onAdd,
+}: AdminDragDropListProps<T>) {
+  const moveItem = (fromIndex: number, toIndex: number) => {
+    if (toIndex < 0 || toIndex >= items.length) return
+    onReorder(fromIndex, toIndex)
+  }
+
+  if (items.length === 0) {
+    return (
+      <div className="admin-drag-drop-empty">
+        <p>{emptyMessage}</p>
+        {onAdd && (
+          <button type="button" className="btn btn-primary" onClick={onAdd}>
+            <Plus size={18} />
+            {addButtonLabel}
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  return (
+    <div className="admin-drag-drop-list">
+      {items.map((item, index) => (
+        <div key={index} className="admin-drag-drop-item">
+          {renderItem(
+            item,
+            index,
+            () => moveItem(index, index - 1),
+            () => moveItem(index, index + 1),
+            () => {}, // onEdit - handled by renderItem
+            () => {}, // onDelete - handled by renderItem
+          )}
+        </div>
+      ))}
+      {onAdd && (
+        <button type="button" className="btn btn-secondary admin-add-button" onClick={onAdd}>
+          <Plus size={18} />
+          {addButtonLabel}
+        </button>
+      )}
+    </div>
+  )
+}
+
+export interface AdminPreviewTabsProps {
+  active: 'desktop' | 'mobile'
+  onChange: (mode: 'desktop' | 'mobile') => void
+  children: ReactNode
+}
+
+export const AdminPreviewTabs: FC<AdminPreviewTabsProps> = ({ active, onChange, children }) => {
+  return (
+    <div className="admin-preview-tabs-container">
+      <div className="admin-preview-tabs" role="tablist">
+        <button
+          role="tab"
+          aria-selected={active === 'desktop'}
+          className={`admin-preview-tab ${active === 'desktop' ? 'active' : ''}`}
+          onClick={() => onChange('desktop')}
+        >
+          <Monitor size={14} /> Desktop
+        </button>
+        <button
+          role="tab"
+          aria-selected={active === 'mobile'}
+          className={`admin-preview-tab ${active === 'mobile' ? 'active' : ''}`}
+          onClick={() => onChange('mobile')}
+        >
+          <Smartphone size={14} /> Mobile
+        </button>
+      </div>
+      <div className={`admin-preview-container ${active}`}>
+        {children}
+      </div>
     </div>
   )
 }

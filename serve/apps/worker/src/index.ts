@@ -22,60 +22,18 @@ const schema = z.object({
   campaignId: z.string().optional(),
   campaignName: z.string(),
   audience: z.number().int().nonnegative().default(0),
+  recipientIds: z.array(z.string()).optional(),
   channel: z.enum(['sms', 'email']),
   template: z.string(),
-  scheduledFor: z.string().nullable().optional(),
+  scheduledFor: z.string().datetime().nullable().optional(),
 })
 
 async function updateCampaignStatus(campaignId: string | undefined, status: 'queued' | 'sent' | 'failed') {
-  if (!campaignId) {
-    return
-  }
-
+  if (!campaignId) return
   try {
-    await prisma.campaign.update({
-      where: { id: campaignId },
-      data: { status },
-    })
+    await prisma.campaign.update({ where: { id: campaignId }, data: { status } })
   } catch (error) {
     console.warn(`Unable to update campaign ${campaignId} to ${status}:`, error)
-  }
-}
-
-async function persistDeliveryRecords(payload: z.infer<typeof schema>) {
-  if (!env.DATABASE_URL) {
-    return 0
-  }
-
-  try {
-    const contacts = await prisma.contact.findMany({
-      where: { tenantId: payload.tenantId },
-      select: {
-        id: true,
-        name: true,
-        email: true,
-        phone: true,
-      },
-      take: Math.max(1, payload.audience || 25),
-    })
-
-    const logs = await Promise.all(
-      contacts.map((contact: { name: string; email: string | null; phone: string | null }) =>
-        prisma.messageLog.create({
-          data: {
-            tenantId: payload.tenantId,
-            channel: payload.channel,
-            recipient: contact.email ?? contact.phone ?? contact.name,
-            status: 'sent',
-          },
-        }),
-      ),
-    )
-
-    return logs.length
-  } catch (error) {
-    console.warn('Delivery logging skipped because the database is unavailable:', error)
-    return 0
   }
 }
 
@@ -86,43 +44,38 @@ const worker = new Worker(
     const deliveryWindow = payload.scheduledFor ? new Date(payload.scheduledFor).toISOString() : 'immediately'
 
     const contacts = await prisma.contact.findMany({
-      where: { tenantId: payload.tenantId, status: 'active', consent: { not: 'opted_out' } },
+      where: {
+        tenantId: payload.tenantId,
+        ...(payload.recipientIds && payload.recipientIds.length > 0 ? { id: { in: payload.recipientIds } } : {}),
+        consent: { not: 'opted_out' },
+      },
       select: { id: true, name: true, email: true, phone: true },
-      take: Math.max(1, payload.audience || 25),
     })
 
-    let persistedCount = 0
-    let anyFailed = false
+    let delivered = 0
+    let failed = 0
+
     for (const contact of contacts) {
-      const recipient = payload.channel === 'email' ? (contact.email ?? '') : (contact.phone ?? '')
-      if (!recipient) continue
+      const recipient = payload.channel === 'email' ? contact.email : contact.phone
+      if (!recipient) { failed += 1; continue }
+
       const result = await dispatchCampaignMessage({
         channel: payload.channel,
         to: recipient,
         subject: `Campaign: ${payload.campaignName}`,
         text: payload.template,
       }, process.env)
-      if (!result.ok) {
-        anyFailed = true
-        continue
-      }
+
       await prisma.messageLog.create({
-        data: {
-          tenantId: payload.tenantId,
-          channel: payload.channel,
-          recipient,
-          status: 'sent',
-        },
-      })
-      persistedCount++
+        data: { tenantId: payload.tenantId, channel: payload.channel, recipient, status: result.ok ? 'sent' : 'failed' },
+      }).catch(() => undefined)
+
+      if (result.ok) delivered += 1
+      else failed += 1
     }
 
-    if (anyFailed && persistedCount === 0) {
-      await updateCampaignStatus(payload.campaignId, 'failed')
-      throw new Error('All dispatch attempts failed.')
-    }
-
-    await updateCampaignStatus(payload.campaignId, 'sent')
+    const finalStatus = contacts.length === 0 ? 'sent' : (delivered === 0 && failed > 0 ? 'failed' : 'sent')
+    await updateCampaignStatus(payload.campaignId, finalStatus)
 
     console.log(`[${env.WORKER_NAME}] processing job`, {
       jobId: job.id,
@@ -131,23 +84,22 @@ const worker = new Worker(
       campaignName: payload.campaignName,
       deliveryWindow,
       channel: payload.channel,
-      audience: payload.audience,
-      provider: 'brevo',
-      persistedCount,
+      audience: contacts.length,
+      delivered,
+      failed,
     })
 
     return {
       ok: true,
       jobId: job.id,
-      status: 'sent',
-      delivered: payload.audience,
+      status: finalStatus,
+      delivered,
+      failed,
       channel: payload.channel,
       tenantId: payload.tenantId,
       campaignId: payload.campaignId ?? null,
       campaignName: payload.campaignName,
-      provider: 'brevo',
-      persistedCount,
-      message: `Scheduled ${payload.channel} delivery to ${payload.audience} recipients ${deliveryWindow === 'immediately' ? 'immediately' : `for ${deliveryWindow}`}`,
+      message: `Processed ${payload.channel} delivery to ${contacts.length} recipients (${delivered} sent, ${failed} failed) ${deliveryWindow === 'immediately' ? 'immediately' : `for ${deliveryWindow}`}`,
     }
   },
   { connection },
@@ -160,7 +112,6 @@ worker.on('completed', (job: Job, result: unknown) => {
 worker.on('failed', async (job: Job | undefined, error: Error) => {
   const payload = job?.data ? schema.safeParse(job.data) : undefined
   const campaignId = payload && payload.success ? payload.data.campaignId : undefined
-
   await updateCampaignStatus(campaignId, 'failed')
   console.error(`Job ${job?.id ?? 'unknown'} failed:`, error)
 })

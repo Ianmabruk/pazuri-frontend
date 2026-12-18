@@ -1,4 +1,4 @@
-import type { Product, Category, Offer, HeroContent, HomepageCategory, Deal, Promotion, CartItem, LoyaltyAccount, LoyaltyRedemption, LoyaltySettings, LoyaltyTransaction, LoyaltyTerms, MpesaTransaction, MpesaConfig, Order, DeliveryZone, DeliveryDestination, WalletAccount, WalletTransaction, RechargeRequest, BusinessHoursStatus } from '../storefront/shared'
+import type { Product, Category, Offer, HeroContent, HomepageCategory, Deal, Promotion, CartItem, LoyaltyAccount, LoyaltyRedemption, LoyaltySettings, LoyaltyTransaction, LoyaltyTerms, MpesaTransaction, MpesaConfig, Order, DeliveryZone, DeliveryDestination, WalletAccount, WalletTransaction, RechargeRequest, BusinessHoursStatus, LoyaltyRewardProduct, LoyaltyRedemptionRequest } from '../storefront/shared'
 import { normalizeKenyanPhone } from './phone'
 
 const API_BASE_URL = (
@@ -39,6 +39,7 @@ interface RequestOptions extends RequestInit {
   timeout?: number
   retries?: number
   skipCache?: boolean
+  params?: Record<string, string | number | boolean | null | undefined>
 }
 
 export type AdminBusinessResetRun = {
@@ -135,8 +136,16 @@ export function handleUnauthorizedError(navigate: (path: string) => void) {
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const { timeout = 10000, retries, headers, skipCache = false, ...fetchOptions } = options
-  const url = buildUrl(path)
+  const { timeout = 10000, retries, headers, skipCache = false, params, ...fetchOptions } = options
+  const baseUrl = buildUrl(path)
+  const query = new URLSearchParams()
+  Object.entries(params || {}).forEach(([key, value]) => {
+    if (value !== undefined && value !== null) query.set(key, String(value))
+  })
+  const queryString = query.toString()
+  const url = queryString
+    ? `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}${queryString}`
+    : baseUrl
   const requestHeaders = normalizeHeaders(headers)
   const isMultipart = isFormData(fetchOptions.body)
   const hasContentType = Object.keys(requestHeaders).some((name) => name.toLowerCase() === 'content-type')
@@ -347,7 +356,7 @@ export const publicApi = {
       api.get<{ latitude: number; longitude: number; address: string }>('delivery/shop-coordinates', { retries: 2 }),
   },
   orders: {
-    create: (data: { idempotency_key: string; session_id: string; privacy_acknowledged: boolean; use_prepaid_balance?: boolean; items: Array<{ product_id: number; quantity: number; variation_id?: number }>; delivery_area?: string; delivery_zone?: string; latitude?: number | null; longitude?: number | null; destination_name?: string; destination_type?: string; destination_address?: string; additional_location_details?: string; building_location_details?: string; dispatch_hub?: string; destination_id?: number | null; customer: { name: string; phone: string; email?: string; address?: string; location?: string; instructions?: string; building_location_details?: string }; loyalty_points?: number }, loyaltyToken?: string) =>
+    create: (data: { idempotency_key: string; session_id: string; privacy_acknowledged: boolean; use_prepaid_balance?: boolean; items: Array<{ product_id: number; quantity: number; variation_id?: number } | { poster_id: number; quantity: number }>; delivery_area?: string; delivery_zone?: string; latitude?: number | null; longitude?: number | null; destination_name?: string; destination_type?: string; destination_address?: string; additional_location_details?: string; building_location_details?: string; dispatch_hub?: string; destination_id?: number | null; customer: { name: string; phone: string; email?: string; address?: string; location?: string; instructions?: string; building_location_details?: string }; loyalty_points?: number }, loyaltyToken?: string) =>
       api.post<{ order: Order }>('orders', data, loyaltyToken ? { headers: getAuthHeaders(loyaltyToken) } : undefined),
     createPosSale: (data: { items: Array<{ product_id: number; quantity: number }>; payment_method?: string; discount?: number }, token: string) =>
       api.post<{ sale: { receipt_number: string; subtotal: number; discount: number; total: number; payment_method: string; created_at: string; items: Array<{ product_name: string; quantity: number; unit_price: number; total_price: number }> } }>(
@@ -355,21 +364,15 @@ export const publicApi = {
       ),
     track: (trackingNumber: string) => api.get<{ order: Order }>(`orders/tracking/${encodeURIComponent(trackingNumber)}`),
   },
-  payments: {
-    initiate: (orderId: number, phone: string) =>
-      api.post<{
-        payment: { id: number; provider_payment_id?: string; internal_status: string; provider_status?: string }
-        order_payment_status: string
-        message?: string
-      }>('payments/sumspay/initiate', { order_id: orderId, phone }),
-    status: (orderId: number, phone: string) =>
-      api.get<Order>(`payments/sumspay/orders/${orderId}/status?phone=${encodeURIComponent(phone)}`),
-  },
   settings: {
     get: () => api.get<{ settings: Record<string, string> }>('settings'),
   },
   businessHours: {
-    status: () => api.get<{ business_hours: BusinessHoursStatus }>('business-hours', { retries: 0, skipCache: true }),
+    status: () => api.get<{ business_hours: BusinessHoursStatus }>('business-hours', {
+      retries: 0,
+      skipCache: true,
+      cache: 'no-store',
+    }),
   },
 }
 
@@ -412,6 +415,10 @@ export const customerApi = {
     api.get<{ orders: Order[] }>('customer/orders', { headers: getAuthHeaders(token), skipCache: true }),
   changePin: (token: string, currentPin: string, newPin: string, confirmPin: string) =>
     api.post<{ message: string }>('customer/change-pin', { current_pin: currentPin, new_pin: newPin, confirm_pin: confirmPin }, { headers: getAuthHeaders(token) }),
+  requestPinReset: (phone: string) =>
+    api.post<{ message: string; request_id?: number }>('customer/pin-reset/request', { phone }),
+  confirmPinReset: (requestId: number, code: string, newPin: string) =>
+    api.post<{ message: string }>('customer/pin-reset/confirm', { request_id: requestId, code, new_pin: newPin }),
   logout: (token: string) =>
     api.post<{ message: string }>('customer/logout', {}, { headers: getAuthHeaders(token) }),
 }
@@ -421,8 +428,16 @@ export const walletApi = {
     api.get<{ wallet: WalletAccount }>('wallet/balance', { headers: getAuthHeaders(token) }),
   getTransactions: (token: string, page = 1, perPage = 20) =>
     api.get<{ transactions: WalletTransaction[]; total: number; pages: number; page: number; per_page: number }>(`wallet/transactions?page=${page}&per_page=${perPage}`, { headers: getAuthHeaders(token) }),
+  getSummary: (token: string) =>
+    api.get<{ wallet: WalletAccount; totals: { deposited: number; spent: number }; transactions: WalletTransaction[] }>('wallet/summary', { headers: getAuthHeaders(token) }),
   createRechargeRequest: (token: string, data: { amount: number; payment_reference: string; payment_method?: string }) =>
     api.post<{ recharge: RechargeRequest }>('wallet/recharge/request', data, { headers: getAuthHeaders(token) }),
+  initiateMpesaRecharge: (token: string, data: { phone: string; amount: number }) =>
+    api.post<{ recharge: RechargeRequest; payment: { payment_id: string; status: string; reference: string; amount: number } }>('wallet/recharge/mpesa/initiate', data, { headers: getAuthHeaders(token), skipCache: true }),
+  getRechargeStatus: (token: string, rechargeId: number) =>
+    api.get<{ recharge: RechargeRequest; payment: { payment_id: string; status: string; reference: string; amount: number } | null; wallet: WalletAccount }>(`wallet/recharge/${rechargeId}/status`, { headers: getAuthHeaders(token), skipCache: true }),
+  resendMpesaRecharge: (token: string, rechargeId: number) =>
+    api.post<{ recharge: RechargeRequest; payment: { payment_id: string; status: string; reference: string; amount: number } }>(`wallet/recharge/${rechargeId}/resend`, {}, { headers: getAuthHeaders(token), skipCache: true }),
   getRechargeHistory: (token: string, page = 1, perPage = 20) =>
     api.get<{ recharges: RechargeRequest[]; total: number; pages: number; page: number; per_page: number }>(`wallet/recharge/history?page=${page}&per_page=${perPage}`, { headers: getAuthHeaders(token) }),
   deduct: (token: string, data: { order_id: number; amount: number }) =>
@@ -454,6 +469,12 @@ export const loyaltyApi = {
     api.post<{ account: LoyaltyAccount; transaction: LoyaltyTransaction }>('loyalty/earn', { account_id: accountId, points, order_id: orderId, order_amount: orderAmount }, { headers: getAuthHeaders(token) }),
   transactions: (token: string, page = 1, perPage = 20) =>
     api.get<{ transactions: LoyaltyTransaction[]; total: number; pages: number; page: number; per_page: number }>(`loyalty/transactions?page=${page}&per_page=${perPage}`, { headers: getAuthHeaders(token) }),
+  rewards: (token: string) =>
+    api.get<{ account: LoyaltyAccount; settings: LoyaltySettings; rewards: Array<LoyaltyRewardProduct & { points_required: number; eligible: boolean }> }>('loyalty/rewards', { headers: getAuthHeaders(token) }),
+  createRedemptionRequest: (token: string, rewardProductId: number) =>
+    api.post<{ redemption_request: LoyaltyRedemptionRequest; account: LoyaltyAccount; reward: LoyaltyRewardProduct; message: string }>('loyalty/redemption-requests', { reward_product_id: rewardProductId }, { headers: getAuthHeaders(token) }),
+  redemptionRequests: (token: string) =>
+    api.get<{ redemption_requests: LoyaltyRedemptionRequest[] }>('loyalty/redemption-requests', { headers: getAuthHeaders(token) }),
   terms: {
     get: () => api.get<{ terms: LoyaltyTerms }>('loyalty/terms', { retries: 0 }),
     accept: (token: string, termsVersion: string) =>
@@ -672,6 +693,53 @@ export const adminApi = {
       update: (token: string, settings: Partial<LoyaltySettings>) =>
         api.put<{ settings: LoyaltySettings }>('admin/loyalty/settings', settings, { headers: getAuthHeaders(token) }),
     },
+    rewards: {
+      list: (token: string) => api.get<{ rewards: LoyaltyRewardProduct[] }>('loyalty/admin/rewards', { headers: getAuthHeaders(token), skipCache: true }),
+      create: (token: string, data: Partial<LoyaltyRewardProduct> & { points_required: number }) =>
+        api.post<{ reward: LoyaltyRewardProduct }>('loyalty/admin/rewards', data, { headers: getAuthHeaders(token) }),
+      update: (token: string, id: number, data: Partial<LoyaltyRewardProduct>) =>
+        api.put<{ reward: LoyaltyRewardProduct }>(`loyalty/admin/rewards/${id}`, data, { headers: getAuthHeaders(token) }),
+      deactivate: (token: string, id: number) =>
+        api.delete<{ reward: LoyaltyRewardProduct; deactivated: boolean }>(`loyalty/admin/rewards/${id}`, { headers: getAuthHeaders(token) }),
+    },
+    redemptionRequests: {
+      list: (token: string, status?: string) => {
+        const query = status ? `?status=${encodeURIComponent(status)}` : ''
+        return api.get<{ redemption_requests: any[]; total: number }>(`loyalty/admin/redemption-requests${query}`, { headers: getAuthHeaders(token), skipCache: true })
+      },
+      approve: (token: string, id: number) =>
+        api.post<{ redemption_request: any; account: LoyaltyAccount; transaction: LoyaltyTransaction | null; already_processed?: boolean }>(`loyalty/admin/redemption-requests/${id}/approve`, {}, { headers: getAuthHeaders(token) }),
+      fulfill: (token: string, id: number) =>
+        api.post<{ redemption_request: any; account: LoyaltyAccount; transaction: LoyaltyTransaction | null; already_processed?: boolean }>(`loyalty/admin/redemption-requests/${id}/fulfill`, {}, { headers: getAuthHeaders(token) }),
+      reject: (token: string, id: number) =>
+        api.post<{ redemption_request: any }>(`loyalty/admin/redemption-requests/${id}/reject`, {}, { headers: getAuthHeaders(token) }),
+    },
+  },
+  security: {
+    resetRequests: (token: string, status?: string) => {
+      const query = status ? `?status=${encodeURIComponent(status)}` : ''
+      return api.get<{ reset_requests: any[]; total: number }>(`admin/security/reset-requests${query}`, { headers: getAuthHeaders(token), skipCache: true })
+    },
+    createResetRequest: (token: string, phone: string) =>
+      api.post<{ reset_request: any; temporary_code: string; expires_at: string | null; message: string }>('admin/security/reset-requests', { phone }, { headers: getAuthHeaders(token) }),
+    approveResetRequest: (token: string, id: number) =>
+      api.post<{ reset_request: any }>(`admin/security/reset-requests/${id}/approve`, {}, { headers: getAuthHeaders(token) }),
+    rejectResetRequest: (token: string, id: number, reason?: string) =>
+      api.post<{ reset_request: any }>(`admin/security/reset-requests/${id}/reject`, { reason }, { headers: getAuthHeaders(token) }),
+    events: (token: string, limit = 100, eventType?: string) => {
+      const search = new URLSearchParams()
+      search.set('limit', String(limit))
+      if (eventType) search.set('event_type', eventType)
+      return api.get<{ events: any[]; total: number }>(`admin/security/events?${search.toString()}`, { headers: getAuthHeaders(token), skipCache: true })
+    },
+    failedAttempts: (token: string) =>
+      api.get<{ events: any[]; repeated: Array<{ identifier: string; attempts: number }>; total: number }>('admin/security/failed-attempts', { headers: getAuthHeaders(token), skipCache: true }),
+    findCustomer: (token: string, phone: string) =>
+      api.get<{ customer: any; loyalty_account: LoyaltyAccount | null; wallet: any | null }>(`admin/security/customers?phone=${encodeURIComponent(phone)}`, { headers: getAuthHeaders(token) }),
+  },
+  admins: {
+    list: (token: string) =>
+      api.get<{ admins: Array<{ id: number; email: string; full_name: string; role: string }> }>('admin/security/admins', { headers: getAuthHeaders(token), skipCache: true }),
   },
   mpesa: {
     config: {
@@ -765,5 +833,72 @@ export const adminApi = {
   },
 }
 
-export { buildUrl as apiUrl, clearApiCache }
 export type { RequestOptions }
+export { buildUrl as apiUrl, clearApiCache }
+export const kopokopoApi = {
+  initiate: (data: {
+    order_id: number
+    phone_number: string
+    amount: number
+    callback_url?: string
+    metadata?: Record<string, unknown>
+  }) =>
+    api.post<{
+      success: boolean
+      payment: {
+        payment_id: string
+        status: string
+        reference: string
+        amount: number
+      }
+    }>('payments/kopokopo/initiate', data),
+  getStatus: (paymentId: string) =>
+    api.get<{
+      payment_id: string
+      status: string
+      amount: number
+      phone_number: string
+      till_number: string
+      reference: string
+      metadata?: Record<string, unknown>
+      created_at: string
+      updated_at: string
+      completed_at?: string
+      failure_reason?: string
+      local_record?: Record<string, unknown>
+    }>(`payments/kopokopo/status/${paymentId}`),
+  getStatusByReference: (reference: string) =>
+    api.get<{
+      payment_id: string
+      status: string
+      amount: number
+      phone_number: string
+      till_number: string
+      reference: string
+      metadata?: Record<string, unknown>
+      created_at: string
+      updated_at: string
+      completed_at?: string
+      failure_reason?: string
+      local_record?: Record<string, unknown>
+    }>(`payments/kopokopo/status/reference/${reference}`),
+  getStatusByOrder: (orderId: number, phone: string) =>
+    api.get<{
+      order_id: number
+      order_number: string
+      payment_status: string
+      payment: {
+        payment_id: string
+        status: string
+        amount: number
+        phone_number: string
+        till_number: string
+        reference: string
+        metadata?: Record<string, unknown>
+        created_at: string
+        updated_at: string
+        completed_at?: string
+        failure_reason?: string
+      } | null
+    }>(`payments/kopokopo/status/order/${orderId}`, { params: { phone } }),
+}

@@ -56,24 +56,35 @@ export default function DealsOfTheWeekPage() {
           return
         }
 
-        const firstPage = await publicApi.products.list({ per_page: 100, page: 1 })
-        const products = [...(Array.isArray(firstPage.products) ? firstPage.products : [])]
-        const pageCount = Math.max(1, Number(firstPage.pages) || 1)
-        if (pageCount > 1) {
-          const remainingPages = await Promise.all(
-            Array.from({ length: pageCount - 1 }, (_, index) =>
-              publicApi.products.list({ per_page: 100, page: index + 2 }),
-            ),
-          )
-          remainingPages.forEach((page) => products.push(...(Array.isArray(page.products) ? page.products : [])))
+        const productById = new Map()
+        if (currentDeals.length > 0) {
+          const firstDeal = currentDeals[0]
+          const productIds = firstDeal.product_ids || []
+          if (productIds.length > 0) {
+            const product = await publicApi.products.list({ per_page: 100, page: 1 })
+            const allProducts = [...(Array.isArray(product.products) ? product.products : [])]
+            if (product.pages && Number(product.pages) > 1) {
+              const remainingPages = await Promise.all(
+                Array.from({ length: Number(product.pages) - 1 }, (_, index) =>
+                  publicApi.products.list({ per_page: 100, page: index + 2 }),
+                ),
+              )
+              remainingPages.forEach((p) => {
+                allProducts.push(...(Array.isArray(p.products) ? p.products : []))
+              })
+            }
+            allProducts.forEach((p: any) => productById.set(p.id, p))
+          }
         }
-        if (!active) return
 
-        const productById = new Map(products.map((product) => [product.id, product]))
-        setDeals(currentDeals.map((deal) => ({
-          deal,
-          product: deal.product_ids?.[0] ? productById.get(deal.product_ids[0]) : undefined,
-        })))
+        setDeals(currentDeals.map((deal) => {
+          const productIds = deal.product_ids || []
+          let product: Product | undefined
+          if (productIds.length > 0) {
+            product = productById.get(productIds[0])
+          }
+          return { deal, product }
+        }))
       } catch (loadError) {
         if (!active) return
         console.error('Unable to load active deals.', loadError)
@@ -206,7 +217,6 @@ export default function DealsOfTheWeekPage() {
         ) : (
           <ProductCatalogSection
             id="deals-of-the-week"
-            className="deals-product-catalog"
             categories={['All Deals']}
             products={dealProducts}
             onAddToCart={(product) => {

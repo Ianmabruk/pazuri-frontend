@@ -64,7 +64,7 @@ export default function CheckoutPage() {
     zone_type?: string
     delivery_arrangement?: string
     error?: string
-  }>({})
+  }>({ success: false })
 
   useEffect(() => {
     const handleStorage = (event: any) => {
@@ -110,7 +110,6 @@ export default function CheckoutPage() {
         zone_fee: response.delivery_fee || 0,
         zone_type: response.destination_type || selectedDestination.zone_type || 'unknown',
         delivery_arrangement: response.delivery_fee > 0 ? 'Delivery' : 'Pickup',
-        error: null
       })
     } catch (error: any) {
       setDeliveryCalculation({

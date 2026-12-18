@@ -5,6 +5,7 @@ import {
   Wallet,
   ArrowLeft,
   Eye,
+  EyeOff,
   Plus,
   Minus,
   LogOut,
@@ -40,9 +41,9 @@ import {
   Lock,
   Unlock,
 } from 'lucide-react'
-import { apiUrl, customerApi, walletApi, formatKsh, formatKenyanPhone, type WalletAccount, type WalletTransaction, type RechargeRequest, type Order } from './shared'
+import { apiUrl, customerApi, walletApi, formatKsh, type WalletAccount, type WalletTransaction, type RechargeRequest, type Order } from './shared'
 import { formatKenyanPhone as formatPhone, toKenyanNationalInput } from '../lib/phone'
-import { Button, Input, Badge, Modal, LoadingState, EmptyState, PageHeader, Card, Section, Table, Tabs, TabList, TabTrigger, TabContent } from '../components/SharedComponents'
+import { Button, Input, Badge, Modal, LoadingState, EmptyState, PageHeader, Card, Section, Tabs, TabList, TabTrigger, TabContent } from '../components/SharedComponents'
 import PazuriBrand from '../components/PazuriBrand/PazuriBrand.jsx'
 import './PrepaidAccountPage.css'
 
@@ -285,25 +286,25 @@ export default function PrepaidAccountPage() {
     return labels[type] || type
   }
 
-  const getTransactionTypeColor = (type: string) => {
-    const colors: Record<string, string> = {
-      topup: 'green',
-      purchase: 'blue',
-      refund: 'orange',
-      reversal: 'red',
-      adjustment: 'gray',
+  const getTransactionTypeColor = (type: string): 'success' | 'primary' | 'accent' | 'error' | 'neutral' => {
+    const colors: Record<string, 'success' | 'primary' | 'accent' | 'error' | 'neutral'> = {
+      topup: 'success',
+      purchase: 'primary',
+      refund: 'accent',
+      reversal: 'error',
+      adjustment: 'neutral',
     }
-    return colors[type] || 'gray'
+    return colors[type] || 'neutral'
   }
 
   const getStatusBadge = (status: string) => {
-    const config: Record<string, { label: string; variant: 'success' | 'warning' | 'error' | 'default' }> = {
+    const config: Record<string, { label: string; variant: 'success' | 'warning' | 'error' | 'neutral' }> = {
       completed: { label: 'Completed', variant: 'success' },
       pending: { label: 'Pending', variant: 'warning' },
       failed: { label: 'Failed', variant: 'error' },
-      cancelled: { label: 'Cancelled', variant: 'default' },
+      cancelled: { label: 'Cancelled', variant: 'neutral' },
     }
-    return config[status] || { label: status, variant: 'default' }
+    return config[status] || { label: status, variant: 'neutral' }
   }
 
   if (!walletToken) {
@@ -525,7 +526,16 @@ export default function PrepaidAccountPage() {
 
         {/* Tabbed Content */}
         <section className="prepaid-section">
-          <Tabs defaultValue={activeTab} onValueChange={setActiveTab} className="prepaid-tabs-container">
+          <Tabs value={activeTab} onValueChange={(value) => {
+            switch (value) {
+              case 'orders':
+              case 'topups':
+              case 'transactions':
+              case 'wallet':
+                setActiveTab(value)
+                break
+            }
+          }} className="prepaid-tabs-container">
             <TabList className="prepaid-tab-list">
               <TabTrigger value="wallet" className="prepaid-tab-trigger">
                 <Wallet size={16} /> Wallet
@@ -565,7 +575,7 @@ export default function PrepaidAccountPage() {
                 </div>
               ) : (
                 <div className="prepaid-table-container">
-                  <Table>
+                  <table className="table">
                     <thead>
                       <tr>
                         <th>Date</th>
@@ -581,7 +591,7 @@ export default function PrepaidAccountPage() {
                         <tr key={tx.id}>
                           <td>{new Date(tx.created_at).toLocaleDateString()}</td>
                           <td>
-                            <Badge variant={getTransactionTypeColor(tx.transaction_type) as any}>
+                            <Badge variant={getTransactionTypeColor(tx.transaction_type)}>
                               {getTransactionTypeLabel(tx.transaction_type)}
                             </Badge>
                           </td>
@@ -596,7 +606,7 @@ export default function PrepaidAccountPage() {
                         </tr>
                       ))}
                     </tbody>
-                  </Table>
+                  </table>
                 </div>
               )}
             </TabContent>
@@ -615,7 +625,7 @@ export default function PrepaidAccountPage() {
                 </div>
               ) : (
                 <div className="prepaid-table-container">
-                  <Table>
+                  <table className="table">
                     <thead>
                       <tr>
                         <th>Date</th>
@@ -633,14 +643,14 @@ export default function PrepaidAccountPage() {
                           <td>{recharge.payment_method}</td>
                           <td>{recharge.payment_reference || '—'}</td>
                           <td>
-                            <Badge variant={getStatusBadge(recharge.status).variant as any}>
+                            <Badge variant={getStatusBadge(recharge.status).variant}>
                               {getStatusBadge(recharge.status).label}
                             </Badge>
                           </td>
                         </tr>
                       ))}
                     </tbody>
-                  </Table>
+                  </table>
                 </div>
               )}
             </TabContent>
@@ -664,7 +674,7 @@ export default function PrepaidAccountPage() {
                 </div>
               ) : (
                 <div className="prepaid-table-container">
-                  <Table>
+                  <table className="table">
                     <thead>
                       <tr>
                         <th>Date</th>
@@ -688,14 +698,14 @@ export default function PrepaidAccountPage() {
                             </Badge>
                           </td>
                           <td>
-                            <Badge variant={order.order_status === 'DELIVERED' ? 'success' : order.order_status === 'PENDING_CONFIRMATION' ? 'warning' : 'default'}>
+                            <Badge variant={order.order_status === 'DELIVERED' ? 'success' : order.order_status === 'PENDING_CONFIRMATION' ? 'warning' : 'neutral'}>
                               {order.order_status}
                             </Badge>
                           </td>
                         </tr>
                       ))}
                     </tbody>
-                  </Table>
+                  </table>
                 </div>
               )}
             </TabContent>
@@ -705,7 +715,7 @@ export default function PrepaidAccountPage() {
 
       {/* Recharge Modal */}
       {showRechargeModal && (
-        <Modal isOpen={showRechargeModal} onClose={() => { setShowRechargeModal(false); setRechargeError(''); setRechargeForm({ amount: '', paymentMethod: 'M-Pesa' }); }}>
+        <Modal title="Top up prepaid account" isOpen={showRechargeModal} onClose={() => { setShowRechargeModal(false); setRechargeError(''); setRechargeForm({ amount: '', paymentMethod: 'M-Pesa' }); }}>
           <div className="prepaid-recharge-modal">
             <h2>TOP UP PREPAID ACCOUNT</h2>
             <p className="prepaid-recharge-subtitle">Enter the amount to add to your prepaid wallet.</p>
@@ -748,7 +758,7 @@ export default function PrepaidAccountPage() {
 
       {/* Sign In / Register Modal */}
       {showPinModal && (
-        <Modal isOpen={showPinModal} onClose={() => { setShowPinModal(false); setError(''); setPinForm({ fullName: '', email: '', phone: '', pin: '', confirmPin: '' }); }}>
+        <Modal title={pinMode === 'login' ? 'Sign in' : 'Create account'} isOpen={showPinModal} onClose={() => { setShowPinModal(false); setError(''); setPinForm({ fullName: '', email: '', phone: '', pin: '', confirmPin: '' }); }}>
           <div className="prepaid-auth-modal">
             <div className="prepaid-tabs" role="tablist">
               <button role="tab" aria-selected={pinMode === 'login'} className={pinMode === 'login' ? 'active' : ''} onClick={() => setPinMode('login')}>Sign In</button>

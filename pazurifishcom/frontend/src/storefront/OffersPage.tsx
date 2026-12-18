@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, Home, ShoppingBag, Tag, ShoppingCart } from 'lucide-react'
+import { ArrowLeft, Home, ShoppingBag, ShoppingCart, Tag } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import PazuriBrand from '../components/PazuriBrand/PazuriBrand.jsx'
 import { Button, EmptyState, LoadingState, ProductCatalogSection } from '../components/SharedComponents'
@@ -206,7 +206,6 @@ export default function OffersPage() {
         ) : (
           <ProductCatalogSection
             id="offers"
-            className="offers-product-catalog"
             categories={['All Offers']}
             products={offerProducts}
             onAddToCart={(product) => {

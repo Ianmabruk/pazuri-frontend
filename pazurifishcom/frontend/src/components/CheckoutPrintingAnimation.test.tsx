@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { CheckoutPrintingAnimation } from './CheckoutPrintingAnimation'
 
@@ -24,5 +24,20 @@ describe('CheckoutPrintingAnimation', () => {
     expect(screen.queryByText(/payment confirmed/i)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'TRACK MY ORDER' })).toBeInTheDocument()
     expect(screen.queryByText('Printing your receipt')).not.toBeInTheDocument()
+  })
+
+  it('runs the payment status callback from the pending confirmation', () => {
+    const onCheckStatus = vi.fn()
+
+    render(
+      <CheckoutPrintingAnimation
+        status="processing"
+        onCheckStatus={onCheckStatus}
+        showContinueShopping={false}
+      />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Check Payment Status' }))
+    expect(onCheckStatus).toHaveBeenCalledOnce()
   })
 })

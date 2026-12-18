@@ -4,7 +4,7 @@ from datetime import datetime
 
 from app.extensions import db
 from flask import current_app, has_app_context
-from sqlalchemy import text
+from sqlalchemy import UniqueConstraint, text
 
 
 def get_cdn_url(path: str) -> str:
@@ -384,6 +384,19 @@ class OverviewBaseline(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
 
+class AnalyticsEvent(db.Model):
+    __tablename__ = 'analytics_events'
+
+    id = db.Column(db.Integer, primary_key=True)
+    event_type = db.Column(db.String(50), nullable=False, index=True)
+    visitor_id = db.Column(db.String(80), nullable=False, index=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey('customers.id'), nullable=True, index=True)
+    country = db.Column(db.String(80), nullable=False, default='Kenya', index=True)
+    path = db.Column(db.String(255), nullable=False, default='/')
+    page_title = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, index=True)
+
+
 class Order(db.Model):
     __tablename__ = 'orders'
 
@@ -485,6 +498,7 @@ class OrderItem(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     order_id = db.Column(db.Integer, db.ForeignKey('orders.id'), nullable=False)
     product_id = db.Column(db.Integer, db.ForeignKey('products.id'))
+    menu_poster_id = db.Column(db.Integer, db.ForeignKey('menu_posters.id', ondelete='SET NULL'), index=True)
     product_name = db.Column(db.String(200), nullable=False)
     quantity = db.Column(db.Integer, nullable=False)
     unit_price = db.Column(db.Float, nullable=False)
@@ -496,6 +510,7 @@ class OrderItem(db.Model):
         return {
             'id': self.id,
             'product_id': self.product_id,
+            'menu_poster_id': self.menu_poster_id,
             'product_name': self.product_name,
             'quantity': self.quantity,
             'unit_price': float(self.unit_price),
@@ -820,6 +835,48 @@ class AdminSetting(db.Model):
     key = db.Column(db.String(100), unique=True, nullable=False)
     value = db.Column(db.Text, default='')
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class MenuPoster(db.Model):
+    __tablename__ = 'menu_posters'
+    __table_args__ = (
+        UniqueConstraint(
+            'source_type',
+            'source_featured_menu_id',
+            name='uq_menu_poster_featured_menu_source',
+        ),
+        db.Index('ix_menu_posters_public_order', 'is_published', 'is_deleted', 'display_order'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    title = db.Column(db.String(200), nullable=False)
+    category = db.Column(db.String(100), nullable=False, default='Menu')
+    image_url = db.Column(db.String(1000), nullable=False)
+    description = db.Column(db.String(500), nullable=False, default='')
+    price = db.Column(db.Float, nullable=False, default=0.0)
+    source_type = db.Column(db.String(32), nullable=False, default='upload')
+    source_featured_menu_id = db.Column(db.Integer)
+    is_published = db.Column(db.Boolean, nullable=False, default=False, index=True)
+    display_order = db.Column(db.Integer, nullable=False, default=0)
+    is_deleted = db.Column(db.Boolean, nullable=False, default=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    def to_dict(self, use_cdn=False):
+        return {
+            'id': self.id,
+            'title': self.title,
+            'category': self.category,
+            'image_url': get_cdn_url(self.image_url or '') if use_cdn else (self.image_url or ''),
+            'description': self.description or '',
+            'price': float(self.price or 0),
+            'source_type': self.source_type,
+            'source_featured_menu_id': self.source_featured_menu_id,
+            'is_published': bool(self.is_published),
+            'display_order': int(self.display_order or 0),
+            'created_at': self.created_at.isoformat() if self.created_at else None,
+            'updated_at': self.updated_at.isoformat() if self.updated_at else None,
+        }
 
 
 class AdminPushSubscription(db.Model):
